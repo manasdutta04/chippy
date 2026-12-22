@@ -1,0 +1,42 @@
+{
+  "platform": "windows",
+  "version": "0.1.0",
+  "thisLaptop": {
+    "name": "ThinkPad",
+    "flavour": "sea-salt"
+  },
+  "laptops": [
+    {
+      "id": "abc",
+      "name": "MacBook",
+      "flavour": "paprika",
+      "connection": "offline"
+    }
+  ],
+  "shortcut": {
+    "modifiers": ["ctrl", "alt"],
+    "code": "KeyV"
+  },
+  "shortcutProblem": "types",
+  "hasClips": true,
+  "update": {
+    "status": "idle"
+  },
+  "settings": {
+    "startAtLogin": true,
+    "theme": "dark",
+    "excludedApps": [
+      {
+        "id": "notes.exe",
+        "name": "Notes"
+      }
+    ],
+    "passwordManagers": ["KeePassXC"],
+    "recordedApps": [
+      {
+        "id": "bitwarden.exe",
+        "name": "Bitwarden"
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "platform": "windows",
+  "thisLaptop": {
+    "name": "ThinkPad",
+    "flavour": "sea-salt"
+  },
+  "laptops": [
+    {
+      "id": "abc",
+      "name": "MacBook",
+      "flavour": "paprika"
+    }
+  ],
+  "pairing": {
+    "nearby": [
+      {
+        "id": "abc",
+        "name": "MacBook"
+      }
+    ],
+    "code": null,
+    "completed": "abc"
+  },
+  "opensWith": {
+    "modifiers": ["ctrl", "alt"],
+    "code": "KeyV"
+  },
+  "startsAtLogin": true
+}

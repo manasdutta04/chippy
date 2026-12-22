@@ -1,7 +1,7 @@
 import { useState, type SubmitEvent, type ReactNode } from 'react';
 import { useCountdownNow } from '../core/clock';
 import { usePairingCore, usePairingState } from '../core/context';
-import { flavourNames, formatCountdown, thisLaptopLabel } from '../core/format';
+import { flavourNames, formatCountdown, formatShortcut, thisLaptopLabel } from '../core/format';
 import { CODE_LENGTH, CODE_SPLIT } from '../core/pairing-code';
 import type { JoinResult, NearbyLaptop, PairedLaptop, PairingCode } from '../core/types';
 import { FlavourBar } from '../ui/FlavourBar';
@@ -10,7 +10,11 @@ import { CodeInput } from './CodeInput';
 import './pairing.css';
 
 export type PairingStep =
-  | { readonly name: 'start' }
+  | {
+      readonly name: 'start';
+      /** Begins as if looking for laptops had already taken a while. Used by the gallery. */
+      readonly isSlow?: boolean;
+    }
   | {
       readonly name: 'enter-code';
       readonly laptop: NearbyLaptop;
@@ -24,17 +28,9 @@ interface PairingViewProps {
   onStep: (step: PairingStep) => void;
   onClose: () => void;
   autoFocus: boolean;
-  /** Set when the window already has a title and a close button. */
-  ownWindow?: boolean;
 }
 
-export function PairingView({
-  step,
-  onStep,
-  onClose,
-  autoFocus,
-  ownWindow = false,
-}: PairingViewProps) {
+export function PairingView({ step, onStep, onClose, autoFocus }: PairingViewProps) {
   const { laptops, pairing } = usePairingState();
   const paired = laptops.find(({ id }) => id === pairing.completed);
 
@@ -43,9 +39,7 @@ export function PairingView({
   const backToStart = () => onStep({ name: 'start' });
   switch (step.name) {
     case 'start':
-      return (
-        <Start autoFocus={autoFocus} onStep={onStep} onBack={ownWindow ? null : onClose} />
-      );
+      return <Start isSlow={step.isSlow ?? false} autoFocus={autoFocus} onStep={onStep} />;
     case 'enter-code':
       return (
         <EnterCode
@@ -132,24 +126,61 @@ function CodeOffer({ code }: { code: PairingCode }) {
 }
 
 interface StartProps {
+  isSlow: boolean;
   autoFocus: boolean;
   onStep: (step: PairingStep) => void;
-  onBack: (() => void) | null;
 }
 
-function Start({ autoFocus, onStep, onBack }: StartProps) {
+/** How long to look before saying what may be in the way. */
+const HELP_AFTER_MS = 10_000;
+
+/** Why the other laptop may not be found, once looking has taken a while. */
+function NothingFound({ startSlow }: { startSlow: boolean }) {
+  const core = usePairingCore();
+  const { platform } = usePairingState();
+  const [since] = useState(() => Date.now());
+  const isSlow = useCountdownNow() - since >= HELP_AFTER_MS || startSlow;
+  const { openSystemSettings } = core;
+
+  if (!isSlow) {
+    return (
+      <p className="muted">
+        Nothing found on this network yet. On the other laptop, open Chippy and choose “Add a
+        laptop”.
+      </p>
+    );
+  }
+  return (
+    <div className="nearby-help" role="status">
+      <p className="muted">
+        Still nothing. Both laptops need “Add a laptop” open and the same Wi-Fi.{' '}
+        {platform === 'macos'
+          ? 'This Mac must allow Chippy to find devices on the local network.'
+          : 'A firewall must let Chippy through.'}
+      </p>
+      {openSystemSettings && (
+        <button
+          type="button"
+          className="action action-quiet"
+          onClick={() => openSystemSettings('firewall')}
+        >
+          {platform === 'macos' ? 'Open Privacy & Security' : 'Open firewall settings'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Start({ isSlow, autoFocus, onStep }: StartProps) {
   const { pairing } = usePairingState();
   return (
-    <Screen title="Add a laptop" autoFocus={autoFocus} onBack={onBack}>
+    <Screen title="Add a laptop" autoFocus={autoFocus} onBack={null}>
       {pairing.code && <CodeOffer code={pairing.code} />}
 
       <section className="nearby">
         <h2>Or type the code from</h2>
         {pairing.nearby.length === 0 ? (
-          <p className="muted">
-            Nothing found on this network yet. On the other laptop, open Chippy and choose “Add
-            a laptop”.
-          </p>
+          <NothingFound startSlow={isSlow} />
         ) : (
           <ul>
             {pairing.nearby.map((laptop) => (
@@ -346,7 +377,7 @@ interface PairedProps {
 
 /** Both screens show this. It is also where people learn what the colours mean. */
 function Paired({ laptop, autoFocus, onDone }: PairedProps) {
-  const { platform, thisLaptop } = usePairingState();
+  const { platform, thisLaptop, opensWith, startsAtLogin } = usePairingState();
   return (
     <main className="pairing paired">
       <h1>Paired with {laptop.name}</h1>
@@ -365,6 +396,12 @@ function Paired({ laptop, autoFocus, onDone }: PairedProps) {
           <span className="muted">{flavourNames[laptop.flavour]}</span>
         </li>
       </ul>
+      <p className="muted paired-next">
+        {opensWith
+          ? `Press ${formatShortcut(opensWith, platform)} to see what you copied.`
+          : `Click Chippy’s icon in the ${platform === 'macos' ? 'menu bar' : 'taskbar'} to see what you copied.`}
+        {startsAtLogin && ' Chippy starts when you log in. You can change that in Settings.'}
+      </p>
       <button
         type="button"
         className="action action-primary"

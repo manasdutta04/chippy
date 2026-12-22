@@ -63,14 +63,17 @@ it('reports a height once, and asks for clips by their ID', async () => {
   core.setPanelHeight(300);
   core.setPanelHeight(348);
   await core.readClip('7', 20_000);
-  core.openPairing?.();
+  core.openPairing();
+  core.openSettings();
+  core.openSystemSettings?.('firewall');
   expect(calls.slice(1)).toEqual([
     ['set_panel_height', { height: 300 }],
     ['set_panel_height', { height: 348 }],
     ['read_clip', { id: '7', maxChars: 20_000 }],
     ['add_laptop', {}],
+    ['open_settings', {}],
+    ['open_system_settings', { setting: 'firewall' }],
   ]);
-  // The installed app has no window for these yet, so the panel must not offer them.
-  expect(core.openSettings).toBeUndefined();
-  expect(core.openSystemSettings).toBeUndefined();
+  // The installed app cannot update itself yet, so the panel must not offer it.
+  expect(core.installUpdate).toBeUndefined();
 });

@@ -55,12 +55,8 @@ export async function connectPanel(): Promise<PanelCore> {
     dismissTooLarge: () => void invoke('dismiss_too_large'),
     quit: () => void invoke('quit_chippy'),
 
-    // Adding a laptop has a window of its own, so the panel never gets to the rest.
     openPairing: () => void invoke('add_laptop'),
-    startPairing: () => undefined,
-    stopPairing: () => undefined,
-    joinNearby: () => Promise.resolve('unreachable'),
-    copyInvitation: () => Promise.reject(new Error('Adding a laptop has its own window')),
-    acceptInvitation: () => Promise.resolve('unreachable'),
+    openSettings: () => void invoke('open_settings'),
+    openSystemSettings: (setting) => void invoke('open_system_settings', { setting }),
   };
 }

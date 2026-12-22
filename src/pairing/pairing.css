@@ -191,3 +191,14 @@
     animation: none;
   }
 }
+
+/* What may be in the way when no laptop is found */
+
+.nearby-help .action {
+  margin-top: 8px;
+}
+
+.paired-next {
+  margin-bottom: 16px;
+  text-wrap: pretty;
+}

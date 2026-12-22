@@ -1,9 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { PairingProvider } from '../core/context';
 import type { PairingCore } from '../core/types';
-import { createMockCore } from '../dev/mock-core';
+import { createMockCore, MOCK_CODE } from '../dev/mock-core';
 import { scenarios, type Scenario } from '../dev/scenarios';
 import { PairingWindow } from './PairingWindow';
 
@@ -67,4 +67,53 @@ it('says which colour marks which laptop once they are paired', () => {
   expect(screen.getByRole('heading', { name: 'Paired with MacBook' })).toBeTruthy();
   expect(screen.getByText('Sea Salt')).toBeTruthy();
   expect(screen.getByText('Paprika')).toBeTruthy();
+});
+
+it('pairs using only the keyboard, after a wrong code', async () => {
+  const { user, onClose } = open(scenarios.unpairedNearby);
+  screen.getByRole('button', { name: 'MacBook' }).focus();
+  await user.keyboard('{Enter}');
+  await user.keyboard('AAAA222');
+  expect(
+    await screen.findByText('That code didn’t match. Check the other laptop and try again.'),
+  ).toBeTruthy();
+  await user.keyboard(MOCK_CODE.toLowerCase());
+  expect(await screen.findByRole('heading', { name: 'Paired with MacBook' })).toBeTruthy();
+  expect(screen.getByText(/Press Ctrl\+Alt\+V to see what you copied/)).toBeTruthy();
+  expect(screen.getByText(/starts when you log in/)).toBeTruthy();
+  await user.keyboard('{Enter}');
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('stops taking codes after three wrong tries', async () => {
+  const { user } = open(scenarios.unpairedNearby);
+  await user.click(screen.getByRole('button', { name: 'MacBook' }));
+  const input = screen.getByRole('textbox');
+  for (const code of ['AAAA222', 'BBBB333', 'CCCC444']) {
+    await user.type(input, code);
+    await vi.waitFor(() => expect(input).toHaveProperty('value', ''));
+  }
+  expect(await screen.findByText(/Too many tries/)).toBeTruthy();
+  expect(input).toHaveProperty('readOnly', true);
+});
+
+it('says what may be in the way once nothing was found for a while', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const openSystemSettings = vi.fn();
+  const { user } = open(scenarios.pairingAlone, { openSystemSettings });
+  expect(screen.getByText(/Nothing found on this network yet/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Open firewall settings' })).toBeNull();
+  act(() => void vi.advanceTimersByTime(11_000));
+  expect(screen.getByText(/A firewall must let Chippy through/)).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Open firewall settings' }));
+  expect(openSystemSettings).toHaveBeenCalledExactlyOnceWith('firewall');
+  vi.useRealTimers();
+});
+
+it('points to the icon when the shortcut does not work', () => {
+  open({ ...scenarios.paired, opensWith: null, startsAtLogin: false });
+  expect(
+    screen.getByText('Click Chippy’s icon in the taskbar to see what you copied.'),
+  ).toBeTruthy();
+  expect(screen.queryByText(/log in/)).toBeNull();
 });

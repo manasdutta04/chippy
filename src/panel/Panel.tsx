@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { usePanelCore, usePanelState } from '../core/context';
 import { pasteKeys } from '../core/format';
-import { PairingView, type PairingStep } from '../pairing/PairingView';
 import { Icon } from '../ui/Icon';
 import { ClipList } from './ClipList';
 import { Footer, type FooterMessage } from './Footer';
@@ -9,7 +8,7 @@ import { FullText } from './FullText';
 import { Header } from './Header';
 import { readPanelKey } from './keys';
 import { currentNotice, type Notice } from './notice';
-import { newest, resolveSelection, type Selection } from './selection';
+import { resolveSelection, type Selection } from './selection';
 import { Welcome } from './Welcome';
 import './panel.css';
 
@@ -17,7 +16,6 @@ const MESSAGE_MS = 5_000;
 const SCROLL_STEP = 54;
 
 export interface PanelStart {
-  readonly pairing?: PairingStep;
   readonly menuOpen?: boolean;
   readonly previewing?: boolean;
   readonly selectedIndex?: number;
@@ -52,7 +50,6 @@ export function Panel({ onClose, start = {}, autoFocus = false }: PanelProps) {
   const snapshot = usePanelState();
   const { clips, laptops, platform } = snapshot;
 
-  const [pairingStep, setPairingStep] = useState<PairingStep | null>(start.pairing ?? null);
   const [menuOpen, setMenuOpen] = useState(start.menuOpen ?? false);
   const [previewing, setPreviewing] = useState(start.previewing ?? false);
   const [message, setMessage] = useState<FooterMessage | null>(null);
@@ -67,14 +64,13 @@ export function Panel({ onClose, start = {}, autoFocus = false }: PanelProps) {
 
   const selected = resolveSelection(clips, selection);
   const notice = currentNotice(snapshot, core);
-  const showPairing = pairingStep !== null || snapshot.pairing.completed !== null;
   const showWelcome = laptops.length === 0 && clips.length === 0;
-  const showClips = !showPairing && clips.length > 0;
+  const showClips = clips.length > 0;
 
   useEffect(() => {
-    if (!autoFocus || showPairing || showWelcome) return;
+    if (!autoFocus || showWelcome) return;
     (listRef.current ?? rootRef.current)?.focus({ preventScroll: true });
-  }, [autoFocus, showPairing, showWelcome, showClips]);
+  }, [autoFocus, showWelcome, showClips]);
 
   useEffect(() => {
     if (!message) return;
@@ -130,20 +126,8 @@ export function Panel({ onClose, start = {}, autoFocus = false }: PanelProps) {
     setMessage({ text: 'Removed.', action: { label: 'Undo', run: undo } });
   };
 
-  const openPairing = () => {
-    if (core.openPairing) {
-      core.openPairing();
-      return;
-    }
-    core.startPairing();
-    setPairingStep({ name: 'start' });
-  };
-
-  const closePairing = () => {
-    core.stopPairing();
-    setPairingStep(null);
-    setSelection(newest);
-  };
+  // Adding a laptop has a window of its own, which stays open when the panel closes.
+  const openPairing = () => core.openPairing();
 
   const onKeyDown = (event: KeyboardEvent) => {
     const key = readPanelKey(event.nativeEvent);
@@ -152,11 +136,9 @@ export function Panel({ onClose, start = {}, autoFocus = false }: PanelProps) {
     if (key.type === 'close') {
       event.preventDefault();
       if (previewing) setPreviewing(false);
-      else if (showPairing) closePairing();
       else onClose();
       return;
     }
-    if (showPairing) return;
 
     // A focused button keeps its own Enter and Space.
     const onButton = event.target instanceof Element && event.target.closest('button') !== null;
@@ -206,19 +188,6 @@ export function Panel({ onClose, start = {}, autoFocus = false }: PanelProps) {
   const onKeyUp = (event: KeyboardEvent) => {
     if (event.key === ' ') setPreviewing(false);
   };
-
-  if (showPairing) {
-    return (
-      <div className="panel" data-platform={platform} onKeyDown={onKeyDown}>
-        <PairingView
-          step={pairingStep ?? { name: 'start' }}
-          onStep={setPairingStep}
-          onClose={closePairing}
-          autoFocus={autoFocus}
-        />
-      </div>
-    );
-  }
 
   return (
     <div

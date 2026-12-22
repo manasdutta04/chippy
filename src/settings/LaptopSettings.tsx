@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { useCore, useSnapshot } from '../core/context';
+import { useSettingsCore, useSettingsState } from '../core/context';
 import { flavourNames, thisLaptopLabel } from '../core/format';
 import { FLAVOURS, type Connection, type Flavour } from '../core/types';
 import { FlavourBar } from '../ui/FlavourBar';
@@ -31,7 +31,11 @@ function NameField({ name, label, onRename }: NameFieldProps) {
       onBlur={finish}
       onKeyDown={(event) => {
         if (event.key === 'Enter') finish();
-        if (event.key === 'Escape') setDraft(null);
+        if (event.key === 'Escape' && draft !== null) {
+          // Undoes the typing. A second Esc is for the window.
+          event.preventDefault();
+          setDraft(null);
+        }
       }}
     />
   );
@@ -72,8 +76,8 @@ const connectionText: Record<Connection, string> = {
 };
 
 export function LaptopSettings() {
-  const core = useCore();
-  const { platform, thisLaptop, laptops } = useSnapshot();
+  const core = useSettingsCore();
+  const { platform, thisLaptop, laptops } = useSettingsState();
   const [removing, setRemoving] = useState<string | null>(null);
 
   return (

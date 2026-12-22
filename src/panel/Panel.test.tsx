@@ -1,9 +1,8 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { CoreProvider, PanelProvider } from '../core/context';
-import type { PanelCore } from '../core/types';
-import { createMockCore, MOCK_CODE } from '../dev/mock-core';
+import { CoreProvider } from '../core/context';
+import { createMockCore } from '../dev/mock-core';
 import { scenarios, type Scenario } from '../dev/scenarios';
 import { Panel } from './Panel';
 
@@ -68,24 +67,18 @@ it('says so when a clip could not be copied or pasted', async () => {
   expect(await screen.findByText('Couldn’t copy that. Try again.')).toBeTruthy();
 });
 
-it('opens the window for adding a laptop when there is one, and leaves out what is missing', async () => {
-  const mock = createMockCore(scenarios.connected);
-  const openPairing = vi.fn();
-  const startPairing = vi.spyOn(mock, 'startPairing');
-  const kept = Object.entries(mock).filter(([name]) => name !== 'openSettings');
-  const core = { ...Object.fromEntries(kept), openPairing } as unknown as PanelCore;
-  render(
-    <PanelProvider core={core}>
-      <Panel onClose={() => undefined} autoFocus />
-    </PanelProvider>,
-  );
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: 'Menu' }));
-  expect(screen.queryByRole('menuitem', { name: 'Settings' })).toBeNull();
-  await user.click(screen.getByRole('menuitem', { name: 'Add a laptop' }));
+it('opens the windows for adding a laptop and for settings', async () => {
+  const { user, core } = open(scenarios.unpaired);
+  const openPairing = vi.spyOn(core, 'openPairing');
+  const openSettings = vi.spyOn(core, 'openSettings').mockReturnValue();
+  await user.keyboard('{Enter}');
   expect(openPairing).toHaveBeenCalledOnce();
-  expect(startPairing).not.toHaveBeenCalled();
-  expect(screen.getAllByRole('option')).toHaveLength(6);
+  await user.click(screen.getByRole('button', { name: 'Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Add a laptop' }));
+  expect(openPairing).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole('button', { name: 'Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+  expect(openSettings).toHaveBeenCalledOnce();
 });
 
 it('removes a clip, selects the next one and undoes', async () => {
@@ -135,33 +128,4 @@ it('pauses with P, and the menu keeps its keys to itself', async () => {
   expect(paste).not.toHaveBeenCalled();
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('menu')).toBeNull();
-});
-
-it('pairs from first launch using only the keyboard', async () => {
-  const { user, core } = open(scenarios.unpairedNearby);
-  await user.keyboard('{Enter}');
-  screen.getByRole('button', { name: 'MacBook' }).focus();
-  await user.keyboard('{Enter}');
-  await user.keyboard('AAAA222');
-  expect(
-    await screen.findByText('That code didn’t match. Check the other laptop and try again.'),
-  ).toBeTruthy();
-  await user.keyboard(MOCK_CODE.toLowerCase());
-  expect(await screen.findByRole('heading', { name: 'Paired with MacBook' })).toBeTruthy();
-  await user.keyboard('{Enter}');
-  expect(core.getSnapshot().pairing.completed).toBeNull();
-  expect(screen.getByText('It will show up here.')).toBeTruthy();
-});
-
-it('stops taking codes after three wrong tries', async () => {
-  const { user } = open(scenarios.unpairedNearby);
-  await user.keyboard('{Enter}');
-  await user.click(screen.getByRole('button', { name: 'MacBook' }));
-  const input = screen.getByRole('textbox');
-  for (const code of ['AAAA222', 'BBBB333', 'CCCC444']) {
-    await user.type(input, code);
-    await vi.waitFor(() => expect(input).toHaveProperty('value', ''));
-  }
-  expect(await screen.findByText(/Too many tries/)).toBeTruthy();
-  expect(input).toHaveProperty('readOnly', true);
 });

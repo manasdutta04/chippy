@@ -6,6 +6,13 @@ const HISTORY_LIMIT = 6;
 /** Any other code is treated as wrong. */
 export const MOCK_CODE = 'K7M4QXP';
 const MAX_TRIES = 3;
+/** What "Add an app" offers. */
+const OPEN_APPS = [
+  { id: 'brave', name: 'Brave Browser' },
+  { id: 'dashlane', name: 'Dashlane' },
+  { id: 'notepad', name: 'Notepad' },
+  { id: 'terminal', name: 'Windows Terminal' },
+];
 const CLOSE_MS = 80;
 
 /** Extra controls for the gallery and tests. The app itself only sees `Core`. */
@@ -26,6 +33,7 @@ export function createMockCore(scenario: Scenario): MockCore {
   let snapshot: Snapshot = {
     ...rest,
     clips,
+    hasClips: clips.length > 0,
     pairing: {
       ...rest.pairing,
       code: code && { ...code, expiresAt: Date.now() + 102_000 },
@@ -58,7 +66,7 @@ export function createMockCore(scenario: Scenario): MockCore {
   };
   const setClips = (next: readonly MockClip[]) => {
     clips = next.slice(0, HISTORY_LIMIT);
-    update({ clips });
+    update({ clips, hasClips: clips.length > 0 });
   };
   const setPairing = (change: Partial<Snapshot['pairing']>) =>
     update({ pairing: { ...snapshot.pairing, ...change } });
@@ -112,6 +120,7 @@ export function createMockCore(scenario: Scenario): MockCore {
     dismissTooLarge: () => update({ showTooLarge: false }),
 
     hidePanel: hide,
+    openPairing: () => undefined,
     openSettings: () => {
       window.open('/settings.html', 'chippy-settings', 'width=600,height=720');
     },
@@ -153,16 +162,22 @@ export function createMockCore(scenario: Scenario): MockCore {
       update({ shortcut, shortcutProblem: null });
       return 'saved';
     },
-    chooseExcludedApp() {
-      const app = { id: 'dashlane', name: 'Dashlane' };
-      const others = snapshot.settings.excludedApps.filter(({ id }) => id !== app.id);
-      setSettings({ excludedApps: [...others, app] });
-      return Promise.resolve();
+    openApps: () => {
+      const taken = snapshot.settings.excludedApps.map(({ id }) => id);
+      return Promise.resolve(OPEN_APPS.filter(({ id }) => !taken.includes(id)));
     },
-    removeExcludedApp: (id) =>
+    ignoreApp(app, ignored) {
+      const { excludedApps, recordedApps } = snapshot.settings;
+      const without = (apps: typeof excludedApps) => apps.filter(({ id }) => id !== app.id);
+      // An app in the second list is a password manager that came built in.
+      const isBuiltIn = recordedApps.some(({ id }) => id === app.id);
       setSettings({
-        excludedApps: snapshot.settings.excludedApps.filter((app) => app.id !== id),
-      }),
+        excludedApps:
+          ignored && !isBuiltIn ? [...without(excludedApps), app] : without(excludedApps),
+        recordedApps: without(recordedApps),
+      });
+    },
+    close: () => undefined,
     clearHistory: () => setClips([]),
     setStartAtLogin: (startAtLogin) => setSettings({ startAtLogin }),
     setTheme: (theme) => setSettings({ theme }),

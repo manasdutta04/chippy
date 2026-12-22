@@ -15,7 +15,7 @@ export interface MockClip extends ClipPreview {
   readonly text: string;
 }
 
-export type Scenario = Omit<Snapshot, 'clips'> & {
+export type Scenario = Omit<Snapshot, 'clips' | 'hasClips'> & {
   readonly clips: readonly MockClip[];
   /** What the mock answers when the UI asks it to paste. */
   readonly pasteOutcome?: 'pasted' | 'copied' | 'copied-needs-permission';
@@ -86,14 +86,14 @@ const base: Scenario = {
   shortcutProblem: null,
   update: { status: 'idle' },
   pairing: { nearby: [], code: null, completed: null },
+  opensWith: { modifiers: ['ctrl', 'alt'], code: 'KeyV' },
+  startsAtLogin: true,
   settings: {
     startAtLogin: true,
     theme: 'system',
-    excludedApps: [
-      { id: '1password', name: '1Password' },
-      { id: 'bitwarden', name: 'Bitwarden' },
-      { id: 'keepassxc', name: 'KeePassXC' },
-    ],
+    excludedApps: [{ id: 'notes', name: 'Journal' }],
+    passwordManagers: ['1Password', 'Bitwarden', 'Enpass', 'KeePassXC', 'Proton Pass'],
+    recordedApps: [],
   },
 };
 
@@ -183,6 +183,23 @@ export const scenarios = {
       nearby,
       code: { text: 'R4T9WHK', expiresAt: 0, locked: false },
       completed: null,
+    },
+  },
+  pairingAlone: {
+    ...unpaired,
+    pairing: {
+      nearby: [],
+      code: { text: 'R4T9WHK', expiresAt: 0, locked: false },
+      completed: null,
+    },
+  },
+  settingsApps: {
+    ...base,
+    shortcutProblem: 'types',
+    settings: {
+      ...base.settings,
+      excludedApps: [],
+      recordedApps: [{ id: 'keepassxc', name: 'KeePassXC' }],
     },
   },
   pairingLocked: {

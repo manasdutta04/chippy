@@ -1,0 +1,51 @@
+{
+  "platform": "windows",
+  "thisLaptop": {
+    "name": "ThinkPad",
+    "flavour": "sea-salt"
+  },
+  "laptops": [
+    {
+      "id": "abc",
+      "name": "MacBook",
+      "flavour": "paprika",
+      "connection": "connected"
+    }
+  ],
+  "clips": [
+    {
+      "id": "1",
+      "kind": "text",
+      "preview": "https://example.net/a b",
+      "origin": {
+        "name": "MacBook",
+        "flavour": "paprika",
+        "isThisLaptop": false
+      },
+      "copiedAt": 0
+    },
+    {
+      "id": "2",
+      "kind": "secret",
+      "preview": null,
+      "origin": {
+        "name": "This laptop",
+        "flavour": "sea-salt",
+        "isThisLaptop": true
+      },
+      "copiedAt": 0
+    }
+  ],
+  "paused": false,
+  "clipboardBlocked": false,
+  "firewallBlocked": false,
+  "showTooLarge": true,
+  "shortcut": {
+    "modifiers": ["ctrl", "alt"],
+    "code": "KeyV"
+  },
+  "shortcutProblem": "in-use",
+  "update": {
+    "status": "idle"
+  }
+}

@@ -1,7 +1,8 @@
 import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CoreProvider } from '../core/context';
-import type { Connection } from '../core/types';
+import { CoreProvider, SettingsProvider } from '../core/context';
+import type { Connection, SettingsCore } from '../core/types';
+import type { PairingStep } from '../pairing/PairingView';
 import { PairingWindow } from '../pairing/PairingWindow';
 import { Panel, type PanelStart } from '../panel/Panel';
 import { PanelWindow } from '../panel/PanelWindow';
@@ -21,8 +22,8 @@ interface Entry {
   readonly scenario: Scenario;
   readonly start?: PanelStart;
   readonly textScale?: '2';
-  /** Shown the way the installed app shows it for now, in a window of its own. */
-  readonly ownWindow?: boolean;
+  /** A screen of the window for adding a laptop, instead of the panel. */
+  readonly pairing?: PairingStep;
 }
 
 const studio = { id: 'studio', name: 'Studio laptop' };
@@ -96,50 +97,67 @@ const groups: readonly { title: string; entries: readonly Entry[] }[] = [
     ],
   },
   {
-    title: 'Pairing',
+    title: 'Adding a laptop',
     entries: [
       {
         id: 'pair-start',
         title: 'Add a laptop',
         scenario: scenarios.pairingCode,
-        start: { pairing: { name: 'start' } },
+        pairing: { name: 'start' },
+      },
+      {
+        id: 'pair-first',
+        title: 'Nothing found yet',
+        scenario: scenarios.pairingAlone,
+        pairing: { name: 'start' },
+      },
+      {
+        id: 'pair-help',
+        title: 'Still nothing after a while',
+        scenario: scenarios.pairingAlone,
+        pairing: { name: 'start', isSlow: true },
+      },
+      {
+        id: 'pair-help-mac',
+        title: 'Still nothing, on a Mac',
+        scenario: { ...scenarios.pairingAlone, platform: 'macos' },
+        pairing: { name: 'start', isSlow: true },
       },
       {
         id: 'pair-code',
         title: 'Type the code',
         scenario: scenarios.unpairedNearby,
-        start: { pairing: { name: 'enter-code', laptop: studio } },
+        pairing: { name: 'enter-code', laptop: studio },
       },
       {
         id: 'pair-wrong',
         title: 'Wrong code',
         scenario: scenarios.unpairedNearby,
-        start: { pairing: { name: 'enter-code', laptop: studio, failed: 'wrong-code' } },
+        pairing: { name: 'enter-code', laptop: studio, failed: 'wrong-code' },
       },
       {
         id: 'pair-locked',
         title: 'Typed wrong too often',
         scenario: scenarios.pairingLocked,
-        start: { pairing: { name: 'start' } },
+        pairing: { name: 'start' },
       },
       {
         id: 'pair-invite',
         title: 'Different networks',
         scenario: scenarios.unpaired,
-        start: { pairing: { name: 'invitation' } },
-      },
-      { id: 'paired', title: 'Paired', scenario: scenarios.paired },
-      {
-        id: 'own-window',
-        title: 'In its own window',
-        scenario: scenarios.pairingCode,
-        ownWindow: true,
+        pairing: { name: 'invitation' },
       },
       {
-        id: 'own-window-paired',
-        title: 'Paired, in its own window',
+        id: 'paired',
+        title: 'Paired',
         scenario: scenarios.paired,
-        ownWindow: true,
+        pairing: { name: 'start' },
+      },
+      {
+        id: 'paired-no-shortcut',
+        title: 'Paired, without a shortcut',
+        scenario: { ...scenarios.paired, opensWith: null, startsAtLogin: false },
+        pairing: { name: 'start' },
       },
     ],
   },
@@ -157,21 +175,28 @@ const groups: readonly { title: string; entries: readonly Entry[] }[] = [
         id: 'large-pair-start',
         title: 'Add a laptop',
         scenario: scenarios.pairingCode,
-        start: { pairing: { name: 'start' } },
+        pairing: { name: 'start' },
+        textScale: '2',
+      },
+      {
+        id: 'large-pair-help',
+        title: 'Still nothing after a while',
+        scenario: scenarios.pairingAlone,
+        pairing: { name: 'start', isSlow: true },
         textScale: '2',
       },
       {
         id: 'large-pair-code',
         title: 'Type the code',
         scenario: scenarios.unpairedNearby,
-        start: { pairing: { name: 'enter-code', laptop: studio } },
+        pairing: { name: 'enter-code', laptop: studio },
         textScale: '2',
       },
       {
-        id: 'large-pairing',
-        title: 'Add a laptop',
-        scenario: scenarios.pairingCode,
-        start: { pairing: { name: 'start' } },
+        id: 'large-paired',
+        title: 'Paired',
+        scenario: scenarios.paired,
+        pairing: { name: 'start' },
         textScale: '2',
       },
     ],
@@ -205,8 +230,8 @@ function Specimen({ entry, theme }: { entry: Entry; theme: Theme }) {
           data-platform={entry.scenario.platform}
           data-text-scale={entry.textScale}
         >
-          {entry.ownWindow ? (
-            <PairingWindow onClose={() => undefined} />
+          {entry.pairing ? (
+            <PairingWindow onClose={() => undefined} start={entry.pairing} />
           ) : (
             <Panel onClose={() => undefined} {...(entry.start && { start: entry.start })} />
           )}
@@ -216,16 +241,42 @@ function Specimen({ entry, theme }: { entry: Entry; theme: Theme }) {
   );
 }
 
-function SettingsSpecimen({ theme }: { theme: Theme }) {
-  const [core] = useState(() => createMockCore(scenarios.manyLaptops));
+interface SettingsEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly scenario: Scenario;
+  readonly isPickingApp?: boolean;
+  /** As the installed app is for now, which cannot update itself or collect diagnostics. */
+  readonly isInstalled?: boolean;
+}
+
+const settingsEntries: readonly SettingsEntry[] = [
+  { id: 'settings', title: 'Three laptops', scenario: scenarios.manyLaptops },
+  {
+    id: 'settings-apps',
+    title: 'Choosing an app, as the installed app shows it',
+    scenario: scenarios.settingsApps,
+    isPickingApp: true,
+    isInstalled: true,
+  },
+];
+
+function SettingsSpecimen({ entry, theme }: { entry: SettingsEntry; theme: Theme }) {
+  const [core] = useState(() => {
+    const all = createMockCore(entry.scenario);
+    if (!entry.isInstalled) return all;
+    const missing = ['checkForUpdates', 'installUpdate', 'copyDiagnostics'];
+    const kept = Object.entries(all).filter(([name]) => !missing.includes(name));
+    return Object.fromEntries(kept) as unknown as SettingsCore;
+  });
   return (
-    <CoreProvider core={core}>
+    <SettingsProvider core={core}>
       <Backdrop theme={theme}>
-        <div className="window window-settings" data-platform="windows">
-          <Settings />
+        <div className="window window-settings" data-platform={entry.scenario.platform}>
+          <Settings {...(entry.isPickingApp && { start: { isPickingApp: true } })} />
         </div>
       </Backdrop>
-    </CoreProvider>
+    </SettingsProvider>
   );
 }
 
@@ -337,16 +388,21 @@ function Gallery() {
           </section>
         );
       })}
-      {(!only || only.includes('settings')) && (
-        <section>
-          <h2>Settings</h2>
-          <div className="specimens">
-            {themes.map((theme) => (
-              <SettingsSpecimen key={theme} theme={theme} />
+      <section hidden={settingsEntries.every(({ id }) => only && !only.includes(id))}>
+        <h2>Settings</h2>
+        <div className="specimens">
+          {settingsEntries
+            .filter(({ id }) => !only || only.includes(id))
+            .map((entry) => (
+              <figure key={entry.id} id={entry.id}>
+                <figcaption>{entry.title}</figcaption>
+                {themes.map((theme) => (
+                  <SettingsSpecimen key={theme} entry={entry} theme={theme} />
+                ))}
+              </figure>
             ))}
-          </div>
-        </section>
-      )}
+        </div>
+      </section>
     </main>
   );
 }

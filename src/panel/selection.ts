@@ -6,8 +6,6 @@ export interface Selection {
   readonly index: number;
 }
 
-export const newest: Selection = { id: null, index: 0 };
-
 /**
  * Finds the selected clip. A selection follows its clip when new ones arrive above it, so
  * Enter never pastes something the user did not choose.

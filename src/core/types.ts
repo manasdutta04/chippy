@@ -73,7 +73,12 @@ export type ShortcutProblem =
 export interface Settings {
   readonly startAtLogin: boolean;
   readonly theme: ThemePreference;
+  /** Apps that the user added. */
   readonly excludedApps: readonly ExcludedApp[];
+  /** Names of the password managers that are ignored from the start. */
+  readonly passwordManagers: readonly string[];
+  /** Password managers that the user wants recorded after all. */
+  readonly recordedApps: readonly ExcludedApp[];
 }
 
 export interface NearbyLaptop {
@@ -103,6 +108,9 @@ export interface PairingState {
   readonly thisLaptop: PairedLaptop;
   readonly laptops: readonly (PairedLaptop & { readonly id: string })[];
   readonly pairing: Pairing;
+  /** The keys that open the panel, or null when they do not work. */
+  readonly opensWith: Shortcut | null;
+  readonly startsAtLogin: boolean;
 }
 
 export interface PairedLaptop {
@@ -130,12 +138,26 @@ export interface PanelState {
   readonly shortcut: Shortcut;
   readonly shortcutProblem: ShortcutProblem | null;
   readonly update: UpdateState;
-  readonly pairing: Pairing;
 }
 
-export interface Snapshot extends PanelState {
+/** What the settings window shows. The same as `View` in `src-tauri/src/settings.rs`. */
+export interface SettingsState {
+  readonly platform: Platform;
   readonly version: string;
+  readonly thisLaptop: ThisLaptop;
+  readonly laptops: readonly Laptop[];
+  readonly shortcut: Shortcut;
+  readonly shortcutProblem: ShortcutProblem | null;
+  /** Whether there is anything to clear. The clips themselves are not for this window. */
+  readonly hasClips: boolean;
+  readonly update: UpdateState;
   readonly settings: Settings;
+}
+
+/** Everything at once, which only the mock has. */
+export interface Snapshot extends PanelState, SettingsState, PairingState {
+  readonly thisLaptop: ThisLaptop;
+  readonly laptops: readonly Laptop[];
 }
 
 /** What the shell does with the panel's window. */
@@ -154,10 +176,11 @@ export type PasteOutcome = 'pasted' | 'copied' | 'copied-needs-permission';
 
 export type JoinResult = 'paired' | 'wrong-code' | 'locked' | 'expired' | 'unreachable';
 export type InvitationResult = 'paired' | 'invalid' | 'unreachable';
-export type ShortcutResult = 'saved' | 'in-use';
+/** `types` means the keys type a character on this keyboard. The window never asks for `unusable` keys. */
+export type ShortcutResult = 'saved' | 'in-use' | 'types' | 'unusable';
 export type SystemSetting = 'clipboard' | 'accessibility' | 'firewall';
 
-/** The part of the core that pairing needs. The installed app has only this so far. */
+/** What the window for adding a laptop needs. */
 export interface PairingCore {
   readonly getSnapshot: () => PairingState;
   readonly subscribe: (listener: () => void) => () => void;
@@ -170,11 +193,14 @@ export interface PairingCore {
    */
   copyInvitation(): Promise<void>;
   acceptInvitation(invitation: string): Promise<InvitationResult>;
+  /** Opens the page of the system's settings where the user can allow something. */
+  readonly openSystemSettings?: (setting: SystemSetting) => void;
 }
 
-/** The part of the core that the panel needs. The installed app has this much. */
-export interface PanelCore extends PairingCore {
+/** What the panel needs. */
+export interface PanelCore {
   readonly getSnapshot: () => PanelState;
+  readonly subscribe: (listener: () => void) => () => void;
   /** Called when the shell shows the panel, starts to close it, and has hidden it. */
   onPanelMove(listener: (move: PanelMove) => void): () => void;
   /** Tells the shell how tall the panel's content is, in CSS pixels. */
@@ -190,32 +216,48 @@ export interface PanelCore extends PairingCore {
   undoRemove(): void;
   setPaused(paused: boolean): void;
   dismissTooLarge(): void;
-  stopPairing(): void;
+  /** Opens the window for adding a laptop. */
+  openPairing(): void;
+  openSettings(): void;
   quit(): void;
 
-  // The installed app leaves these out until it can do them.
-  /** Present when adding a laptop has a window of its own, which this then opens. */
-  readonly openPairing?: () => void;
-  readonly openSettings?: () => void;
+  // The installed app leaves these out where it cannot do them.
   readonly openSystemSettings?: (setting: SystemSetting) => void;
   readonly installUpdate?: () => void;
 }
 
-export interface Core extends PanelCore {
-  readonly getSnapshot: () => Snapshot;
-  openSettings(): void;
-  openSystemSettings(setting: SystemSetting): void;
-  installUpdate(): void;
+/** What the settings window needs. */
+export interface SettingsCore {
+  readonly getSnapshot: () => SettingsState;
+  readonly subscribe: (listener: () => void) => () => void;
 
+  /** With null, what this laptop is called everywhere. Otherwise what that laptop is called here. */
   renameLaptop(laptopId: string | null, name: string): void;
+  /** Colours are each laptop's own choice. The other laptops do not follow. */
   setFlavour(laptopId: string | null, flavour: Flavour): void;
   removeLaptop(laptopId: string): void;
   setShortcut(shortcut: Shortcut): Promise<ShortcutResult>;
-  chooseExcludedApp(): Promise<void>;
-  removeExcludedApp(appId: string): void;
+  /** The apps that have a window open now and are not ignored yet. */
+  openApps(): Promise<readonly ExcludedApp[]>;
+  ignoreApp(app: ExcludedApp, ignored: boolean): void;
   clearHistory(): void;
   setStartAtLogin(enabled: boolean): void;
   setTheme(theme: ThemePreference): void;
+  /** Closes the window. */
+  close(): void;
+
+  // The installed app leaves these out until it can do them.
+  readonly checkForUpdates?: () => void;
+  readonly installUpdate?: () => void;
+  readonly copyDiagnostics?: () => Promise<void>;
+}
+
+/** Everything at once, which only the mock has. */
+export interface Core extends PanelCore, SettingsCore, PairingCore {
+  readonly getSnapshot: () => Snapshot;
+  openSystemSettings(setting: SystemSetting): void;
+  installUpdate(): void;
   checkForUpdates(): void;
   copyDiagnostics(): Promise<void>;
+  stopPairing(): void;
 }

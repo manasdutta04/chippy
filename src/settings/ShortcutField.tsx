@@ -1,16 +1,22 @@
 import { useState, type KeyboardEvent } from 'react';
-import { useCore, useSnapshot } from '../core/context';
+import { useSettingsCore, useSettingsState } from '../core/context';
 import { formatShortcut } from '../core/format';
 import type { Shortcut } from '../core/types';
 import { readShortcut } from './shortcut';
 
-type Problem = { readonly kind: 'unusable' } | { readonly kind: 'in-use'; shortcut: Shortcut };
+type Problem =
+  | { readonly kind: 'unusable' }
+  | { readonly kind: 'in-use' | 'types'; readonly shortcut: Shortcut };
 
 export function ShortcutField() {
-  const core = useCore();
-  const { platform, shortcut: current } = useSnapshot();
+  const core = useSettingsCore();
+  const { platform, shortcut: current, shortcutProblem } = useSettingsState();
   const [recording, setRecording] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [tried, setTried] = useState<Problem | null>(null);
+  // What is wrong with the keys just tried, or else with the ones in use.
+  const problem: Problem | null =
+    tried ??
+    (shortcutProblem && !recording ? { kind: shortcutProblem, shortcut: current } : null);
 
   const onKeyDown = async (event: KeyboardEvent) => {
     if (!recording || event.key === 'Tab') return;
@@ -22,13 +28,17 @@ export function ShortcutField() {
     const reading = readShortcut(event.nativeEvent);
     if (reading.status === 'incomplete') return;
     if (reading.status === 'unusable') {
-      setProblem({ kind: 'unusable' });
+      setTried({ kind: 'unusable' });
       return;
     }
     const { shortcut } = reading;
     const result = await core.setShortcut(shortcut);
     setRecording(false);
-    setProblem(result === 'in-use' ? { kind: 'in-use', shortcut } : null);
+    setTried(
+      result === 'saved'
+        ? null
+        : ({ kind: result, ...(result !== 'unusable' && { shortcut }) } as Problem),
+    );
   };
 
   const modifiers = platform === 'macos' ? 'Control, Option or Command' : 'Ctrl or Alt';
@@ -40,7 +50,7 @@ export function ShortcutField() {
         aria-label={`Shortcut: ${formatShortcut(current, platform)}. Press to change.`}
         data-recording={recording || undefined}
         onClick={() => {
-          setProblem(null);
+          setTried(null);
           setRecording(true);
         }}
         onBlur={() => setRecording(false)}
@@ -52,6 +62,8 @@ export function ShortcutField() {
         {problem?.kind === 'unusable' && `Use ${modifiers} with a letter or number.`}
         {problem?.kind === 'in-use' &&
           `Another app uses ${formatShortcut(problem.shortcut, platform)}. Choose a different one.`}
+        {problem?.kind === 'types' &&
+          `${formatShortcut(problem.shortcut, platform)} types a character on this keyboard. Choose a different one.`}
       </span>
     </span>
   );

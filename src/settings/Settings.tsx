@@ -1,6 +1,8 @@
-import { useId, useState, type ReactNode } from 'react';
-import { useCore, useSnapshot } from '../core/context';
-import type { Snapshot, ThemePreference } from '../core/types';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useSettingsCore, useSettingsState } from '../core/context';
+import { formatList } from '../core/format';
+import type { SettingsState, ThemePreference } from '../core/types';
+import { AppPicker } from './AppPicker';
 import { Icon } from '../ui/Icon';
 import { LaptopSettings } from './LaptopSettings';
 import { ShortcutField } from './ShortcutField';
@@ -22,7 +24,7 @@ const themes: readonly { value: ThemePreference; label: string }[] = [
   { value: 'dark', label: 'Dark' },
 ];
 
-function updateText({ update }: Snapshot): string {
+function updateText({ update }: SettingsState): string {
   switch (update.status) {
     case 'idle':
       return '';
@@ -35,13 +37,32 @@ function updateText({ update }: Snapshot): string {
   }
 }
 
-export function Settings() {
-  const core = useCore();
-  const snapshot = useSnapshot();
+interface SettingsProps {
+  /** Where to begin. The gallery uses this to show what normally needs a click. */
+  start?: { readonly isPickingApp?: boolean };
+}
+
+export function Settings({ start = {} }: SettingsProps) {
+  const core = useSettingsCore();
+  const snapshot = useSettingsState();
   const { settings, update } = snapshot;
+  // The installed app cannot update itself or collect diagnostics yet.
+  const { checkForUpdates, installUpdate, copyDiagnostics } = core;
   const themeName = useId();
   const [cleared, setCleared] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  // On the whole window, because nothing has the focus when it opens. A field that uses Esc
+  // for itself says so by handling the key first.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      core.close();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [core]);
 
   return (
     <main className="settings" data-platform={snapshot.platform}>
@@ -61,10 +82,12 @@ export function Settings() {
       <Group title="Privacy">
         <p>Never record copies from these apps</p>
         <p className="muted setting-help">
-          Chippy already skips anything an app marks as private. Some password managers don’t
-          mark what you copy, so keep yours in this list.
+          Chippy already skips anything an app marks as private
+          {settings.passwordManagers.length > 0 &&
+            `, and these password managers: ${formatList(settings.passwordManagers)}`}
+          . Some apps don’t mark what you copy, so add yours.
         </p>
-        <ul className="apps">
+        <ul className="apps" aria-label="Apps you added">
           {settings.excludedApps.map((app) => (
             <li key={app.id}>
               <span>{app.name}</span>
@@ -72,16 +95,33 @@ export function Settings() {
                 type="button"
                 className="icon-button"
                 aria-label={`Remove ${app.name}`}
-                onClick={() => core.removeExcludedApp(app.id)}
+                onClick={() => core.ignoreApp(app, false)}
               >
                 <Icon name="close" />
               </button>
             </li>
           ))}
         </ul>
-        <button type="button" className="action" onClick={() => void core.chooseExcludedApp()}>
-          Add an app
-        </button>
+        <AppPicker startOpen={start.isPickingApp ?? false} />
+        {settings.recordedApps.length > 0 && (
+          <>
+            <p className="setting-apart">Recorded, because you chose so</p>
+            <ul className="apps" aria-label="Password managers that are recorded">
+              {settings.recordedApps.map((app) => (
+                <li key={app.id}>
+                  <span>{app.name}</span>
+                  <button
+                    type="button"
+                    className="action action-quiet"
+                    onClick={() => core.ignoreApp(app, true)}
+                  >
+                    Ignore again
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         <div className="setting setting-apart">
           <span>
             History
@@ -92,13 +132,13 @@ export function Settings() {
           <button
             type="button"
             className="action"
-            disabled={snapshot.clips.length === 0}
+            disabled={!snapshot.hasClips}
             onClick={() => {
               core.clearHistory();
               setCleared(true);
             }}
           >
-            {cleared && snapshot.clips.length === 0 ? 'Cleared' : 'Clear'}
+            {cleared && !snapshot.hasClips ? 'Cleared' : 'Clear'}
           </button>
         </div>
       </Group>
@@ -142,34 +182,37 @@ export function Settings() {
               {updateText(snapshot)}
             </span>
           </span>
-          {update.status === 'ready' ? (
-            <button type="button" className="action" onClick={() => core.installUpdate()}>
+          {update.status === 'ready' && installUpdate && (
+            <button type="button" className="action" onClick={installUpdate}>
               Restart to update
             </button>
-          ) : (
+          )}
+          {update.status !== 'ready' && checkForUpdates && (
             <button
               type="button"
               className="action"
               disabled={update.status === 'checking'}
-              onClick={() => core.checkForUpdates()}
+              onClick={checkForUpdates}
             >
               Check for updates
             </button>
           )}
         </div>
-        <div className="setting">
-          <span>
-            Diagnostics
-            <span className="meta setting-detail">Never includes anything you copied</span>
-          </span>
-          <button
-            type="button"
-            className="action"
-            onClick={() => void core.copyDiagnostics().then(() => setCopied(true))}
-          >
-            {copied ? 'Copied' : 'Copy'}
-          </button>
-        </div>
+        {copyDiagnostics && (
+          <div className="setting">
+            <span>
+              Diagnostics
+              <span className="meta setting-detail">Never includes anything you copied</span>
+            </span>
+            <button
+              type="button"
+              className="action"
+              onClick={() => void copyDiagnostics().then(() => setCopied(true))}
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        )}
       </Group>
     </main>
   );

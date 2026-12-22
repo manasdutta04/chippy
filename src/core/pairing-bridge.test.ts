@@ -10,6 +10,8 @@ const state = (name: string): PairingState => ({
   thisLaptop: { name, flavour: 'sea-salt' },
   laptops: [],
   pairing: scenarios.unpaired.pairing,
+  opensWith: null,
+  startsAtLogin: false,
 });
 
 it('keeps the newest state, even when a change overtakes the first answer', async () => {

@@ -30,13 +30,7 @@ export function PairingWindow({
 
   return (
     <div className="pairing-window" data-platform={platform}>
-      <PairingView
-        step={step}
-        onStep={setStep}
-        onClose={onClose}
-        autoFocus={autoFocus}
-        ownWindow
-      />
+      <PairingView step={step} onStep={setStep} onClose={onClose} autoFocus={autoFocus} />
     </div>
   );
 }

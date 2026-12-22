@@ -33,10 +33,9 @@ export function PanelMenu({ snapshot, open, onOpenChange, onAddLaptop }: PanelMe
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [open, onOpenChange]);
 
-  const { openSettings } = core;
   const items: MenuItem[] = [
     { label: 'Add a laptop', run: onAddLaptop },
-    ...(openSettings ? [{ label: 'Settings', run: openSettings }] : []),
+    { label: 'Settings', run: () => core.openSettings() },
     { label: 'Quit Chippy', run: () => core.quit() },
   ];
   if (snapshot.laptops.length > 0) {

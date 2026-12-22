@@ -24,6 +24,7 @@ export async function connectPairing(): Promise<PairingCore> {
     joinNearby: (laptopId, code) => invoke('join_nearby', { laptopId, code }),
     copyInvitation: () => invoke('copy_invitation'),
     acceptInvitation: (invitation) => invoke('accept_invitation', { invitation }),
+    openSystemSettings: (setting) => void invoke('open_system_settings', { setting }),
   };
 }
 
