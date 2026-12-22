@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useCore, useSnapshot } from '../core/context';
+import { usePanelCore, usePanelState } from '../core/context';
 import { pasteKeys } from '../core/format';
 import { PairingView, type PairingStep } from '../pairing/PairingView';
 import { Icon } from '../ui/Icon';
@@ -31,7 +31,6 @@ interface PanelProps {
 }
 
 function NoticeStrip({ notice }: { notice: Notice }) {
-  const core = useCore();
   const { action } = notice;
   return (
     <div className="notice" role="status">
@@ -40,7 +39,7 @@ function NoticeStrip({ notice }: { notice: Notice }) {
         <span>{notice.text}</span>
       </p>
       {action && (
-        <button type="button" className="action" onClick={() => action.run(core)}>
+        <button type="button" className="action" onClick={action.run}>
           {action.label}
         </button>
       )}
@@ -49,8 +48,8 @@ function NoticeStrip({ notice }: { notice: Notice }) {
 }
 
 export function Panel({ onClose, start = {}, autoFocus = false }: PanelProps) {
-  const core = useCore();
-  const snapshot = useSnapshot();
+  const core = usePanelCore();
+  const snapshot = usePanelState();
   const { clips, laptops, platform } = snapshot;
 
   const [pairingStep, setPairingStep] = useState<PairingStep | null>(start.pairing ?? null);
@@ -67,7 +66,7 @@ export function Panel({ onClose, start = {}, autoFocus = false }: PanelProps) {
   const fullTextRef = useRef<HTMLDivElement>(null);
 
   const selected = resolveSelection(clips, selection);
-  const notice = currentNotice(snapshot);
+  const notice = currentNotice(snapshot, core);
   const showPairing = pairingStep !== null || snapshot.pairing.completed !== null;
   const showWelcome = laptops.length === 0 && clips.length === 0;
   const showClips = !showPairing && clips.length > 0;
@@ -94,25 +93,30 @@ export function Panel({ onClose, start = {}, autoFocus = false }: PanelProps) {
   const select = (id: string) =>
     setSelection({ id, index: clips.findIndex((clip) => clip.id === id) });
 
+  const failed = () => setMessage({ text: 'Couldn’t copy that. Try again.' });
+
   const paste = async (id: string) => {
-    const outcome = await core.pasteClip(id);
+    const outcome = await core.pasteClip(id).catch(() => null);
+    if (outcome === null) {
+      failed();
+      return;
+    }
     if (outcome === 'pasted') {
       onClose();
       return;
     }
     const text = `Copied. Press ${pasteKeys(platform)} to paste.`;
-    if (outcome === 'copied') {
+    const { openSystemSettings } = core;
+    if (outcome === 'copied' || !openSystemSettings) {
       setMessage({ text });
       return;
     }
-    const run = () => core.openSystemSettings('accessibility');
+    const run = () => openSystemSettings('accessibility');
     setMessage({ text, action: { label: 'Let Chippy paste', run } });
   };
 
-  const copy = async (id: string) => {
-    await core.copyClip(id);
-    setMessage({ text: 'Copied.' });
-  };
+  const copy = (id: string) =>
+    core.copyClip(id).then(() => setMessage({ text: 'Copied.' }), failed);
 
   const remove = (id: string, index: number) => {
     const undo = () => {
@@ -127,6 +131,10 @@ export function Panel({ onClose, start = {}, autoFocus = false }: PanelProps) {
   };
 
   const openPairing = () => {
+    if (core.openPairing) {
+      core.openPairing();
+      return;
+    }
     core.startPairing();
     setPairingStep({ name: 'start' });
   };

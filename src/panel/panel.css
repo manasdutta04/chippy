@@ -3,7 +3,8 @@
   display: flex;
   flex-direction: column;
   width: 360px;
-  max-height: 460px;
+  /* The shell says how much fits when the display is too small for the whole height. */
+  max-height: min(460px, var(--panel-fits, 460px));
   overflow: hidden;
   background: var(--surface);
   color: var(--text);
@@ -15,12 +16,27 @@
   outline: none;
 }
 
-.panel-motion {
+/* The window the panel lives in. It is as tall as the panel, and nothing in it scrolls. */
+
+html:has(.panel-frame),
+html:has(.panel-frame) body {
+  overflow: hidden;
+}
+
+.panel-frame {
+  width: 360px;
+}
+
+.panel-frame[data-phase='open'] {
   animation: panel-open var(--panel-open) var(--ease-out);
 }
 
-.panel-motion[data-closing] {
+/* Drawn but not seen, so the next opening starts from nothing whatever it showed last. */
+.panel-frame:not([data-phase='open']) {
   opacity: 0;
+}
+
+.panel-frame[data-phase='closing'] {
   transition: opacity var(--panel-close) var(--ease-in);
 }
 
@@ -432,7 +448,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .panel-motion {
+  .panel-frame[data-phase='open'] {
     animation-name: fade-in;
   }
 

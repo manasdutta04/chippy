@@ -54,7 +54,6 @@ export function ClipList({ clips, selectedId, listRef, onSelect, onPaste }: Clip
               <span className="chip-meta meta">
                 <span className="chip-origin">{clip.origin.name}</span>
                 <span>, {formatAge(now - clip.copiedAt)}</span>
-                {clip.tooLarge && <span>, not synced</span>}
               </span>
             </span>
             <span className="chip-number meta" aria-hidden="true">

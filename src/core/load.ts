@@ -1,16 +1,14 @@
-import type { Core } from './types';
+import type { MockCore } from '../dev/mock-core';
 
 /**
- * Returns the core for this window. During development that is the mock. The bridge to the
- * Rust core is added with the app shell and becomes the only path in a production build.
+ * A stand-in for the Rust core, for working on the UI in a browser. It is never part of a
+ * build that ships.
  */
-export async function loadCore(): Promise<Core> {
-  if (import.meta.env.DEV) {
-    const [{ createMockCore }, { scenarios }] = await Promise.all([
-      import('../dev/mock-core'),
-      import('../dev/scenarios'),
-    ]);
-    return createMockCore(scenarios.connected);
-  }
-  throw new Error('This build has no connection to the Chippy core yet.');
+export async function loadMock(): Promise<MockCore> {
+  if (!import.meta.env.DEV) throw new Error('This window is not connected to Chippy yet.');
+  const [{ createMockCore }, { scenarios }] = await Promise.all([
+    import('../dev/mock-core'),
+    import('../dev/scenarios'),
+  ]);
+  return createMockCore(scenarios.connected);
 }

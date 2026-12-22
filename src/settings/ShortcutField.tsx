@@ -8,7 +8,7 @@ type Problem = { readonly kind: 'unusable' } | { readonly kind: 'in-use'; shortc
 
 export function ShortcutField() {
   const core = useCore();
-  const { platform, settings } = useSnapshot();
+  const { platform, shortcut: current } = useSnapshot();
   const [recording, setRecording] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
 
@@ -37,7 +37,7 @@ export function ShortcutField() {
       <button
         type="button"
         className="action"
-        aria-label={`Shortcut: ${formatShortcut(settings.shortcut, platform)}. Press to change.`}
+        aria-label={`Shortcut: ${formatShortcut(current, platform)}. Press to change.`}
         data-recording={recording || undefined}
         onClick={() => {
           setProblem(null);
@@ -46,7 +46,7 @@ export function ShortcutField() {
         onBlur={() => setRecording(false)}
         onKeyDown={(event) => void onKeyDown(event)}
       >
-        {recording ? 'Press the new shortcut' : formatShortcut(settings.shortcut, platform)}
+        {recording ? 'Press the new shortcut' : formatShortcut(current, platform)}
       </button>
       <span className="meta shortcut-problem" role="status">
         {problem?.kind === 'unusable' && `Use ${modifiers} with a letter or number.`}

@@ -1,37 +1,63 @@
-import { useEffect, useRef, useState } from 'react';
-import { useCore } from '../core/context';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { usePanelCore, usePanelState } from '../core/context';
 import { Panel } from './Panel';
 
-const CLOSE_MS = 80;
+type Phase = 'hidden' | 'open' | 'closing';
 
-/** Ties the panel to its window: a fresh panel each time it is shown, and a short exit. */
+/**
+ * Ties the panel to its window. The window is kept, hidden, between uses, so that it opens at
+ * once. While hidden the panel is already drawn, up to date and invisible, and the shell
+ * knows how tall it is.
+ */
 export function PanelWindow() {
-  const core = useCore();
-  const [opened, setOpened] = useState(0);
-  const [closing, setClosing] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const core = usePanelCore();
+  const state = usePanelState();
+  const [phase, setPhase] = useState<Phase>('hidden');
+  const [uses, setUses] = useState(0);
+  const [maxHeight, setMaxHeight] = useState<number | null>(null);
+  const frame = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const stop = core.onPanelShown(() => {
-      clearTimeout(timer.current);
-      setClosing(false);
-      setOpened((count) => count + 1);
-    });
-    return () => {
-      stop();
-      clearTimeout(timer.current);
+  useEffect(
+    () =>
+      core.onPanelMove((move) => {
+        if (move.type === 'shown') {
+          setMaxHeight(move.maxHeight);
+          setPhase('open');
+        } else if (move.type === 'closing') {
+          setPhase('closing');
+        } else {
+          setPhase('hidden');
+          // A fresh panel for next time, with the newest clip selected.
+          setUses((count) => count + 1);
+        }
+      }),
+    [core],
+  );
+
+  // The display may be too small for the panel at its full height.
+  useLayoutEffect(() => {
+    if (maxHeight !== null) {
+      document.documentElement.style.setProperty('--panel-fits', `${maxHeight}px`);
+    }
+  }, [maxHeight]);
+
+  // Measured after every change, because a hidden window is not told about sizes.
+  useLayoutEffect(() => {
+    const report = () => {
+      const height = frame.current?.offsetHeight ?? 0;
+      if (height > 0) core.setPanelHeight(height);
     };
-  }, [core]);
-
-  const close = () => {
-    setClosing(true);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => core.hidePanel(), CLOSE_MS);
-  };
+    report();
+    if (!frame.current || typeof ResizeObserver === 'undefined') return;
+    // Catches what the panel changes by itself, such as showing the full text.
+    const observer = new ResizeObserver(report);
+    observer.observe(frame.current);
+    return () => observer.disconnect();
+  }, [core, state, uses, maxHeight]);
 
   return (
-    <div className="panel-motion" data-closing={closing || undefined} key={opened}>
-      <Panel onClose={close} autoFocus />
+    <div ref={frame} className="panel-frame" data-phase={phase} key={uses}>
+      <Panel onClose={() => core.hidePanel()} autoFocus />
     </div>
   );
 }

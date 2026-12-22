@@ -41,7 +41,6 @@ export function mockClip(
     preview: kind === 'secret' ? null : text.replace(/\s+/g, ' ').trim().slice(0, 300),
     origin,
     copiedAt: Date.now() - minutesAgo * MINUTE,
-    tooLarge: false,
     ...extra,
   };
 }
@@ -83,10 +82,11 @@ const base: Scenario = {
   clipboardBlocked: false,
   firewallBlocked: false,
   showTooLarge: false,
+  shortcut: { modifiers: ['ctrl', 'alt'], code: 'KeyV' },
+  shortcutProblem: null,
   update: { status: 'idle' },
   pairing: { nearby: [], code: null, completed: null },
   settings: {
-    shortcut: { modifiers: ['ctrl', 'alt'], code: 'KeyV' },
     startAtLogin: true,
     theme: 'system',
     excludedApps: [
@@ -128,16 +128,10 @@ export const scenarios = {
   oneClip: { ...base, clips: everydayClips.slice(0, 1) },
   unpaired,
   unpairedNearby: { ...unpaired, pairing: { ...unpaired.pairing, nearby } },
-  tooLarge: {
-    ...base,
-    showTooLarge: true,
-    clips: [
-      mockClip('text', 'timestamp,station,reading,unit '.repeat(20), 'here', 0, {
-        tooLarge: true,
-      }),
-      ...everydayClips.slice(0, 5),
-    ],
-  },
+  // Chippy never reads a copy that is too large, so it has no row.
+  tooLarge: { ...base, showTooLarge: true },
+  shortcutInUse: { ...base, shortcutProblem: 'in-use' },
+  shortcutTypes: { ...base, shortcutProblem: 'types' },
   clipboardBlocked: { ...onMac, clipboardBlocked: true },
   firewall: {
     ...base,

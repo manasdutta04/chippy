@@ -1,16 +1,25 @@
-import { formatList } from '../core/format';
-import type { Core, Snapshot } from '../core/types';
+import { formatList, formatShortcut } from '../core/format';
+import type { PanelCore, PanelState } from '../core/types';
 
 export interface Notice {
   readonly id: string;
   readonly text: string;
   /** Problems stop something from working. The rest is information. */
   readonly problem: boolean;
-  readonly action?: { readonly label: string; readonly run: (core: Core) => void };
+  readonly action?: { readonly label: string; readonly run: () => void };
+}
+
+/** A button, if the core can do what it is for. */
+function action(label: string, run: (() => void) | undefined) {
+  return run ? { action: { label, run } } : {};
 }
 
 /** The one thing most worth saying right now. Two notices are never stacked. */
-export function currentNotice(snapshot: Snapshot): Notice | null {
+export function currentNotice(snapshot: PanelState, core: PanelCore): Notice | null {
+  const { openSystemSettings, installUpdate } = core;
+  const open = (setting: 'clipboard' | 'firewall') =>
+    openSystemSettings && (() => openSystemSettings(setting));
+
   if (snapshot.clipboardBlocked) {
     if (snapshot.platform === 'windows') {
       return {
@@ -23,7 +32,7 @@ export function currentNotice(snapshot: Snapshot): Notice | null {
       id: 'clipboard',
       problem: true,
       text: 'Chippy can’t see what you copy. Allow it in Privacy & Security.',
-      action: { label: 'Open settings', run: (core) => core.openSystemSettings('clipboard') },
+      ...action('Open settings', open('clipboard')),
     };
   }
 
@@ -32,7 +41,7 @@ export function currentNotice(snapshot: Snapshot): Notice | null {
       id: 'firewall',
       problem: true,
       text: 'A firewall is blocking Chippy on this network. Allow it to start syncing again.',
-      action: { label: 'Open settings', run: (core) => core.openSystemSettings('firewall') },
+      ...action('Open settings', open('firewall')),
     };
   }
 
@@ -41,7 +50,7 @@ export function currentNotice(snapshot: Snapshot): Notice | null {
       id: 'too-large',
       problem: false,
       text: 'This clip is too large to sync. It’s still on this laptop.',
-      action: { label: 'OK', run: (core) => core.dismissTooLarge() },
+      ...action('OK', () => core.dismissTooLarge()),
     };
   }
 
@@ -50,7 +59,7 @@ export function currentNotice(snapshot: Snapshot): Notice | null {
       id: 'paused',
       problem: false,
       text: 'Sync is paused. Nothing you copy is being shared.',
-      action: { label: 'Resume', run: (core) => core.setPaused(false) },
+      ...action('Resume', () => core.setPaused(false)),
     };
   }
 
@@ -72,7 +81,19 @@ export function currentNotice(snapshot: Snapshot): Notice | null {
       id: 'update',
       problem: false,
       text: `Version ${snapshot.update.version} is ready.`,
-      action: { label: 'Restart to update', run: (core) => core.installUpdate() },
+      ...action('Restart to update', installUpdate),
+    };
+  }
+
+  if (snapshot.shortcutProblem) {
+    const keys = formatShortcut(snapshot.shortcut, snapshot.platform);
+    return {
+      id: 'shortcut',
+      problem: false,
+      text:
+        snapshot.shortcutProblem === 'in-use'
+          ? `Another app uses ${keys}, so it can’t open Chippy. Use the icon instead.`
+          : `${keys} types a character on this keyboard, so it can’t open Chippy. Use the icon instead.`,
     };
   }
 

@@ -68,7 +68,7 @@
 :root {
   --font-ui:
     -apple-system, 'Segoe UI Variable Text', 'Segoe UI', system-ui, 'Nirmala UI', sans-serif;
-  --font-code: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
+  --font-code: ui-monospace, 'SF Mono', Menlo, Consolas, 'Cascadia Mono', monospace;
 
   /* The one corner radius: the selected row, and controls that behave like a row. */
   --radius: 8px;

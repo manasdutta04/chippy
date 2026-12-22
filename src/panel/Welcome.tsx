@@ -1,9 +1,9 @@
 import { thisLaptopLabel } from '../core/format';
-import type { Snapshot } from '../core/types';
+import type { PanelState } from '../core/types';
 import { FlavourBar } from '../ui/FlavourBar';
 
 interface WelcomeProps {
-  snapshot: Snapshot;
+  snapshot: PanelState;
   autoFocus: boolean;
   onAddLaptop: () => void;
 }

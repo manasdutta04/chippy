@@ -23,7 +23,7 @@ it('says when another app has the shortcut and keeps the old one', async () => {
   expect(
     await screen.findByText('Another app uses Ctrl+Alt+T. Choose a different one.'),
   ).toBeTruthy();
-  expect(core.getSnapshot().settings.shortcut.code).toBe('KeyV');
+  expect(core.getSnapshot().shortcut.code).toBe('KeyV');
 });
 
 it('saves a new shortcut', async () => {

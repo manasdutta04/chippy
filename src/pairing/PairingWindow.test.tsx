@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { PairingProvider } from '../core/context';
-import type { PairingCore, PairingState } from '../core/types';
+import type { PairingCore } from '../core/types';
 import { createMockCore } from '../dev/mock-core';
 import { scenarios, type Scenario } from '../dev/scenarios';
 import { PairingWindow } from './PairingWindow';
@@ -62,15 +62,9 @@ it('says so when no invitation could be copied', async () => {
   expect(screen.queryByText(/Couldn’t copy/)).toBeNull();
 });
 
-it('does not mention colours that the installed app does not show yet', () => {
-  const { platform, pairing } = scenarios.paired;
-  const state: PairingState = {
-    platform,
-    pairing,
-    thisLaptop: { name: 'ThinkPad' },
-    laptops: [{ id: 'mac', name: 'MacBook' }],
-  };
-  open(scenarios.paired, { getSnapshot: () => state });
+it('says which colour marks which laptop once they are paired', () => {
+  open(scenarios.paired);
   expect(screen.getByRole('heading', { name: 'Paired with MacBook' })).toBeTruthy();
-  expect(screen.queryByText(/colour/)).toBeNull();
+  expect(screen.getByText('Sea Salt')).toBeTruthy();
+  expect(screen.getByText('Paprika')).toBeTruthy();
 });

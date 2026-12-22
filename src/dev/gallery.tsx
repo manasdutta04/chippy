@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CoreProvider, PairingProvider } from '../core/context';
-import type { Connection, Core, PairingCore, PairingState } from '../core/types';
+import { CoreProvider } from '../core/context';
+import type { Connection } from '../core/types';
 import { PairingWindow } from '../pairing/PairingWindow';
 import { Panel, type PanelStart } from '../panel/Panel';
 import { PanelWindow } from '../panel/PanelWindow';
@@ -21,7 +21,7 @@ interface Entry {
   readonly scenario: Scenario;
   readonly start?: PanelStart;
   readonly textScale?: '2';
-  /** Shown the way the installed app shows it for now, without the panel around it. */
+  /** Shown the way the installed app shows it for now, in a window of its own. */
   readonly ownWindow?: boolean;
 }
 
@@ -83,6 +83,16 @@ const groups: readonly { title: string; entries: readonly Entry[] }[] = [
       },
       { id: 'firewall', title: 'Blocked by a firewall', scenario: scenarios.firewall },
       { id: 'update', title: 'Update available', scenario: scenarios.update },
+      {
+        id: 'shortcut-in-use',
+        title: 'Shortcut taken by another app',
+        scenario: scenarios.shortcutInUse,
+      },
+      {
+        id: 'shortcut-types',
+        title: 'Shortcut types a character',
+        scenario: scenarios.shortcutTypes,
+      },
     ],
   },
   {
@@ -185,21 +195,8 @@ function Backdrop({ theme, children }: { theme: Theme; children: ReactNode }) {
   );
 }
 
-/** The installed app does not give laptops a flavour yet. */
-function withoutFlavours(core: Core): PairingCore {
-  const { platform, thisLaptop, laptops, pairing } = core.getSnapshot();
-  const state: PairingState = {
-    platform,
-    thisLaptop: { name: thisLaptop.name },
-    laptops: laptops.map(({ id, name }) => ({ id, name })),
-    pairing,
-  };
-  return { ...core, getSnapshot: () => state };
-}
-
 function Specimen({ entry, theme }: { entry: Entry; theme: Theme }) {
   const [core] = useState(() => createMockCore(entry.scenario));
-  const [pairingCore] = useState(() => withoutFlavours(core));
   return (
     <CoreProvider core={core}>
       <Backdrop theme={theme}>
@@ -209,9 +206,7 @@ function Specimen({ entry, theme }: { entry: Entry; theme: Theme }) {
           data-text-scale={entry.textScale}
         >
           {entry.ownWindow ? (
-            <PairingProvider core={pairingCore}>
-              <PairingWindow onClose={() => undefined} />
-            </PairingProvider>
+            <PairingWindow onClose={() => undefined} />
           ) : (
             <Panel onClose={() => undefined} {...(entry.start && { start: entry.start })} />
           )}
@@ -243,12 +238,17 @@ function Playground() {
   const [visible, setVisible] = useState(true);
   const [received, setReceived] = useState(0);
 
-  useEffect(() => core.onPanelHidden(() => setVisible(false)), [core]);
+  useEffect(() => {
+    const stop = core.onPanelMove((move) => {
+      if (move.type !== 'closing') setVisible(move.type === 'shown');
+    });
+    core.showPanel();
+    return stop;
+  }, [core]);
 
   const load = (next: Scenario) => {
     setScenario(next);
     setCore(createMockCore(next));
-    setVisible(true);
   };
   const receive = (from: 'here' | 'there') => {
     const clip = incoming[received % incoming.length];
@@ -271,7 +271,7 @@ function Playground() {
           <button type="button" onClick={() => receive('here')}>
             Copy here
           </button>
-          <button type="button" onClick={() => setVisible(true)} disabled={visible}>
+          <button type="button" onClick={() => core.showPanel()} disabled={visible}>
             Open panel
           </button>
         </div>
@@ -303,13 +303,11 @@ function Playground() {
       </div>
       <Backdrop theme={theme}>
         <div className="playground-stage">
-          {visible && (
-            <CoreProvider core={core} key={scenario.platform + String(scenario.laptops.length)}>
-              <div className="window" data-platform={scenario.platform}>
-                <PanelWindow />
-              </div>
-            </CoreProvider>
-          )}
+          <CoreProvider core={core} key={scenario.platform + String(scenario.laptops.length)}>
+            <div className="window" data-platform={scenario.platform} hidden={!visible}>
+              <PanelWindow />
+            </div>
+          </CoreProvider>
         </div>
       </Backdrop>
     </section>

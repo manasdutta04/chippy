@@ -26,8 +26,6 @@ export interface ClipPreview {
   readonly origin: ClipOrigin;
   /** Epoch milliseconds on this laptop's clock, worked out by the core from the clip's age. */
   readonly copiedAt: number;
-  /** True when the clip was over the size limit and stayed on this laptop. */
-  readonly tooLarge: boolean;
 }
 
 export interface ClipText {
@@ -65,8 +63,14 @@ export interface ExcludedApp {
   readonly name: string;
 }
 
+/** Why the shortcut does not open Chippy. */
+export type ShortcutProblem =
+  /** Another app has it. */
+  | 'in-use'
+  /** It types a character on this keyboard, which it would stop. */
+  | 'types';
+
 export interface Settings {
-  readonly shortcut: Shortcut;
   readonly startAtLogin: boolean;
   readonly theme: ThemePreference;
   readonly excludedApps: readonly ExcludedApp[];
@@ -103,17 +107,16 @@ export interface PairingState {
 
 export interface PairedLaptop {
   readonly name: string;
-  /** Left out by the pairing window, until the installed app has a panel with colours in it. */
-  readonly flavour?: Flavour;
+  readonly flavour: Flavour;
 }
 
 export type UpdateState =
   | { readonly status: 'idle' | 'checking' | 'current' }
   | { readonly status: 'ready'; readonly version: string };
 
-export interface Snapshot {
+/** What the panel shows. The same as `View` in `src-tauri/src/panel.rs`. */
+export interface PanelState {
   readonly platform: Platform;
-  readonly version: string;
   readonly thisLaptop: ThisLaptop;
   readonly laptops: readonly Laptop[];
   /** Newest first, at most six. */
@@ -123,12 +126,30 @@ export interface Snapshot {
   readonly firewallBlocked: boolean;
   /** Set when a copy was over the size limit, until dismissed or replaced by a newer copy. */
   readonly showTooLarge: boolean;
+  /** The keys that open Chippy from anywhere. */
+  readonly shortcut: Shortcut;
+  readonly shortcutProblem: ShortcutProblem | null;
   readonly update: UpdateState;
   readonly pairing: Pairing;
+}
+
+export interface Snapshot extends PanelState {
+  readonly version: string;
   readonly settings: Settings;
 }
 
-/** `copied` means the clip is on the clipboard but Chippy could not press the paste keys itself. */
+/** What the shell does with the panel's window. */
+export type PanelMove =
+  /** On screen. `maxHeight` is what fits on this display, in CSS pixels. */
+  | { readonly type: 'shown'; readonly maxHeight: number }
+  /** On its way out. */
+  | { readonly type: 'closing' }
+  | { readonly type: 'hidden' };
+
+/**
+ * `copied` means the clip is on the clipboard but Chippy could not press the paste keys itself.
+ * The installed app never asks for permission yet, because it cannot paste on a Mac.
+ */
 export type PasteOutcome = 'pasted' | 'copied' | 'copied-needs-permission';
 
 export type JoinResult = 'paired' | 'wrong-code' | 'locked' | 'expired' | 'unreachable';
@@ -151,26 +172,40 @@ export interface PairingCore {
   acceptInvitation(invitation: string): Promise<InvitationResult>;
 }
 
-export interface Core extends PairingCore {
-  readonly getSnapshot: () => Snapshot;
-  /** Called each time the shell shows the panel. */
-  onPanelShown(listener: () => void): () => void;
+/** The part of the core that the panel needs. The installed app has this much. */
+export interface PanelCore extends PairingCore {
+  readonly getSnapshot: () => PanelState;
+  /** Called when the shell shows the panel, starts to close it, and has hidden it. */
+  onPanelMove(listener: (move: PanelMove) => void): () => void;
+  /** Tells the shell how tall the panel's content is, in CSS pixels. */
+  setPanelHeight(height: number): void;
+  /** Asks the shell to close the panel. It answers with `onPanelMove`. */
+  hidePanel(): void;
 
   readClip(id: string, maxChars: number): Promise<ClipText>;
+  /** Fails when the clip could not be put on the clipboard. */
   pasteClip(id: string): Promise<PasteOutcome>;
   copyClip(id: string): Promise<void>;
   removeClip(id: string): void;
   undoRemove(): void;
   setPaused(paused: boolean): void;
   dismissTooLarge(): void;
+  stopPairing(): void;
+  quit(): void;
 
-  hidePanel(): void;
+  // The installed app leaves these out until it can do them.
+  /** Present when adding a laptop has a window of its own, which this then opens. */
+  readonly openPairing?: () => void;
+  readonly openSettings?: () => void;
+  readonly openSystemSettings?: (setting: SystemSetting) => void;
+  readonly installUpdate?: () => void;
+}
+
+export interface Core extends PanelCore {
+  readonly getSnapshot: () => Snapshot;
   openSettings(): void;
   openSystemSettings(setting: SystemSetting): void;
   installUpdate(): void;
-  quit(): void;
-
-  stopPairing(): void;
 
   renameLaptop(laptopId: string | null, name: string): void;
   setFlavour(laptopId: string | null, flavour: Flavour): void;

@@ -7,7 +7,7 @@ import type { PairingState } from './types';
 
 const state = (name: string): PairingState => ({
   platform: 'windows',
-  thisLaptop: { name },
+  thisLaptop: { name, flavour: 'sea-salt' },
   laptops: [],
   pairing: scenarios.unpaired.pairing,
 });

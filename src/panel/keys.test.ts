@@ -19,6 +19,10 @@ it('reads digits from the physical row, so layouts that need Shift still work', 
   expect(press('&', 'Digit1')).toEqual({ type: 'paste-index', index: 0 });
   expect(press('6', 'Numpad6')).toEqual({ type: 'paste-index', index: 5 });
   expect(press('7', 'Digit7')).toBeNull();
+  // A remote desktop or an on-screen keyboard may not say which physical key it was.
+  expect(press('3', '')).toEqual({ type: 'paste-index', index: 2 });
+  expect(press('7', '')).toBeNull();
+  expect(press('&', '')).toBeNull();
 });
 
 it('reads letters on layouts that are not Latin', () => {

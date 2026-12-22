@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from 'react';
-import { useCore } from '../core/context';
+import { usePanelCore } from '../core/context';
 import type { ClipPreview, ClipText } from '../core/types';
 import { FlavourBar } from '../ui/FlavourBar';
 
@@ -14,7 +14,7 @@ interface FullTextProps {
 
 /** The whole clip, on screen only while the user holds Space. */
 export function FullText({ clip, scrollRef }: FullTextProps) {
-  const core = useCore();
+  const core = usePanelCore();
   const [content, setContent] = useState<ClipText | null>(null);
 
   useEffect(() => {

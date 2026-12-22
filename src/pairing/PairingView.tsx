@@ -350,27 +350,21 @@ function Paired({ laptop, autoFocus, onDone }: PairedProps) {
   return (
     <main className="pairing paired">
       <h1>Paired with {laptop.name}</h1>
-      {thisLaptop.flavour && laptop.flavour ? (
-        <>
-          <p className="muted">
-            Copy something on either laptop. Its colour shows where it came from.
-          </p>
-          <ul className="laptop-pair">
-            <li>
-              <FlavourBar flavour={thisLaptop.flavour} />
-              <span>{thisLaptopLabel(platform)}</span>
-              <span className="muted">{flavourNames[thisLaptop.flavour]}</span>
-            </li>
-            <li>
-              <FlavourBar flavour={laptop.flavour} />
-              <span>{laptop.name}</span>
-              <span className="muted">{flavourNames[laptop.flavour]}</span>
-            </li>
-          </ul>
-        </>
-      ) : (
-        <p className="muted">Copy something on either laptop, then paste it on the other.</p>
-      )}
+      <p className="muted">
+        Copy something on either laptop. Its colour shows where it came from.
+      </p>
+      <ul className="laptop-pair">
+        <li>
+          <FlavourBar flavour={thisLaptop.flavour} />
+          <span>{thisLaptopLabel(platform)}</span>
+          <span className="muted">{flavourNames[thisLaptop.flavour]}</span>
+        </li>
+        <li>
+          <FlavourBar flavour={laptop.flavour} />
+          <span>{laptop.name}</span>
+          <span className="muted">{flavourNames[laptop.flavour]}</span>
+        </li>
+      </ul>
       <button
         type="button"
         className="action action-primary"

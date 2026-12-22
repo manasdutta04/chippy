@@ -1,10 +1,10 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
-import { useCore } from '../core/context';
-import type { Snapshot } from '../core/types';
+import { usePanelCore } from '../core/context';
+import type { PanelState } from '../core/types';
 import { Icon } from '../ui/Icon';
 
 interface PanelMenuProps {
-  snapshot: Snapshot;
+  snapshot: PanelState;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onAddLaptop: () => void;
@@ -17,7 +17,7 @@ interface MenuItem {
 }
 
 export function PanelMenu({ snapshot, open, onOpenChange, onAddLaptop }: PanelMenuProps) {
-  const core = useCore();
+  const core = usePanelCore();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -33,9 +33,10 @@ export function PanelMenu({ snapshot, open, onOpenChange, onAddLaptop }: PanelMe
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [open, onOpenChange]);
 
+  const { openSettings } = core;
   const items: MenuItem[] = [
     { label: 'Add a laptop', run: onAddLaptop },
-    { label: 'Settings', run: () => core.openSettings() },
+    ...(openSettings ? [{ label: 'Settings', run: openSettings }] : []),
     { label: 'Quit Chippy', run: () => core.quit() },
   ];
   if (snapshot.laptops.length > 0) {

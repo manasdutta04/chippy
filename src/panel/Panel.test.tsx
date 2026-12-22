@@ -1,7 +1,8 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { CoreProvider } from '../core/context';
+import { CoreProvider, PanelProvider } from '../core/context';
+import type { PanelCore } from '../core/types';
 import { createMockCore, MOCK_CODE } from '../dev/mock-core';
 import { scenarios, type Scenario } from '../dev/scenarios';
 import { Panel } from './Panel';
@@ -54,6 +55,37 @@ it('stays open and says what to press when it cannot paste', async () => {
   expect(await screen.findByText('Copied. Press Cmd+V to paste.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Let Chippy paste' })).toBeTruthy();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it('says so when a clip could not be copied or pasted', async () => {
+  const { user, core, onClose } = open();
+  vi.spyOn(core, 'pasteClip').mockRejectedValue(null);
+  vi.spyOn(core, 'copyClip').mockRejectedValue(null);
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('Couldn’t copy that. Try again.')).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+  await user.keyboard('c');
+  expect(await screen.findByText('Couldn’t copy that. Try again.')).toBeTruthy();
+});
+
+it('opens the window for adding a laptop when there is one, and leaves out what is missing', async () => {
+  const mock = createMockCore(scenarios.connected);
+  const openPairing = vi.fn();
+  const startPairing = vi.spyOn(mock, 'startPairing');
+  const kept = Object.entries(mock).filter(([name]) => name !== 'openSettings');
+  const core = { ...Object.fromEntries(kept), openPairing } as unknown as PanelCore;
+  render(
+    <PanelProvider core={core}>
+      <Panel onClose={() => undefined} autoFocus />
+    </PanelProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Menu' }));
+  expect(screen.queryByRole('menuitem', { name: 'Settings' })).toBeNull();
+  await user.click(screen.getByRole('menuitem', { name: 'Add a laptop' }));
+  expect(openPairing).toHaveBeenCalledOnce();
+  expect(startPairing).not.toHaveBeenCalled();
+  expect(screen.getAllByRole('option')).toHaveLength(6);
 });
 
 it('removes a clip, selects the next one and undoes', async () => {

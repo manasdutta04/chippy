@@ -48,8 +48,9 @@ export function readPanelKey(event: KeyInput): PanelKey | null {
       return { type: 'close' };
   }
 
-  // The physical digit row, because some layouts need Shift to type a digit.
-  const digit = /^(?:Digit|Numpad)([1-6])$/.exec(event.code)?.[1];
+  // The physical digit row, because some layouts need Shift to type a digit. Remote desktops
+  // and on-screen keyboards may not say which physical key it was, and then the digit counts.
+  const digit = /^(?:Digit|Numpad)([1-6])$/.exec(event.code || `Digit${event.key}`)?.[1];
   if (digit) return { type: 'paste-index', index: Number(digit) - 1 };
 
   switch (latinLetter(event)) {

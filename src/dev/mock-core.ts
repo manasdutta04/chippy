@@ -1,4 +1,4 @@
-import type { ClipKind, Core, Laptop, Snapshot } from '../core/types';
+import type { ClipKind, Core, Laptop, PanelMove, Snapshot } from '../core/types';
 import { mockClip, type MockClip, type Scenario } from './scenarios';
 
 const CODE_LIFETIME = 120_000;
@@ -6,6 +6,7 @@ const HISTORY_LIMIT = 6;
 /** Any other code is treated as wrong. */
 export const MOCK_CODE = 'K7M4QXP';
 const MAX_TRIES = 3;
+const CLOSE_MS = 80;
 
 /** Extra controls for the gallery and tests. The app itself only sees `Core`. */
 export interface MockCore extends Core {
@@ -13,7 +14,6 @@ export interface MockCore extends Core {
   setConnection(connection: Laptop['connection']): void;
   update(change: Partial<Omit<Snapshot, 'clips'>>): void;
   showPanel(): void;
-  onPanelHidden(listener: () => void): () => void;
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -34,21 +34,27 @@ export function createMockCore(scenario: Scenario): MockCore {
   let removed: { clip: MockClip; index: number } | null = null;
   let triesLeft = MAX_TRIES;
   const listeners = new Set<() => void>();
-  const shown = new Set<() => void>();
-  const hidden = new Set<() => void>();
+  const moves = new Set<(move: PanelMove) => void>();
+  let isOpen = false;
 
-  const listen = (set: Set<() => void>, listener: () => void) => {
+  const listen = <T>(set: Set<T>, listener: T) => {
     set.add(listener);
     return () => {
       set.delete(listener);
     };
   };
-  const emit = (set: Set<() => void>) => {
-    for (const listener of set) listener();
+  const move = (next: PanelMove) => {
+    isOpen = next.type === 'shown';
+    for (const listener of moves) listener(next);
+  };
+  const hide = () => {
+    if (!isOpen) return;
+    move({ type: 'closing' });
+    setTimeout(() => move({ type: 'hidden' }), CLOSE_MS);
   };
   const update = (change: Partial<Snapshot>) => {
     snapshot = { ...snapshot, ...change };
-    emit(listeners);
+    for (const listener of listeners) listener();
   };
   const setClips = (next: readonly MockClip[]) => {
     clips = next.slice(0, HISTORY_LIMIT);
@@ -81,8 +87,8 @@ export function createMockCore(scenario: Scenario): MockCore {
   return {
     getSnapshot: () => snapshot,
     subscribe: (listener) => listen(listeners, listener),
-    onPanelShown: (listener) => listen(shown, listener),
-    onPanelHidden: (listener) => listen(hidden, listener),
+    onPanelMove: (listener) => listen(moves, listener),
+    setPanelHeight: () => undefined,
 
     readClip(id, maxChars) {
       const text = clips.find((clip) => clip.id === id)?.text ?? '';
@@ -105,13 +111,13 @@ export function createMockCore(scenario: Scenario): MockCore {
     setPaused: (paused) => update({ paused }),
     dismissTooLarge: () => update({ showTooLarge: false }),
 
-    hidePanel: () => emit(hidden),
+    hidePanel: hide,
     openSettings: () => {
       window.open('/settings.html', 'chippy-settings', 'width=600,height=720');
     },
     openSystemSettings: () => undefined,
     installUpdate: () => update({ update: { status: 'idle' } }),
-    quit: () => emit(hidden),
+    quit: hide,
 
     startPairing() {
       triesLeft = MAX_TRIES;
@@ -144,7 +150,7 @@ export function createMockCore(scenario: Scenario): MockCore {
       await wait(100);
       // Stands in for a shortcut that another app has already registered.
       if (shortcut.code === 'KeyT') return 'in-use';
-      setSettings({ shortcut });
+      update({ shortcut, shortcutProblem: null });
       return 'saved';
     },
     chooseExcludedApp() {
@@ -173,6 +179,6 @@ export function createMockCore(scenario: Scenario): MockCore {
     setConnection: (connection) =>
       update({ laptops: snapshot.laptops.map((laptop) => ({ ...laptop, connection })) }),
     update,
-    showPanel: () => emit(shown),
+    showPanel: () => move({ type: 'shown', maxHeight: 460 }),
   };
 }

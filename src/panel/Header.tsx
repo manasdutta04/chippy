@@ -1,10 +1,10 @@
-import type { Snapshot } from '../core/types';
+import type { PanelState } from '../core/types';
 import { FlavourBar } from '../ui/FlavourBar';
 import { Icon } from '../ui/Icon';
 import { PanelMenu } from './PanelMenu';
 
 interface StatusProps {
-  snapshot: Snapshot;
+  snapshot: PanelState;
   /** The notice below already says who is offline, so the header does not repeat it. */
   offlineExplained: boolean;
 }
@@ -48,7 +48,7 @@ function Status({ snapshot, offlineExplained }: StatusProps) {
 }
 
 interface HeaderProps {
-  snapshot: Snapshot;
+  snapshot: PanelState;
   offlineExplained: boolean;
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
