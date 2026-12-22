@@ -7,15 +7,16 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './ui/ui.css';
 
-/** Starts one window: connect to the core, set the theme, then draw. */
-export async function mount(content: ReactNode) {
+/** Draws one window. */
+export function draw(content: ReactNode) {
   const root = document.getElementById('root');
   if (!root) throw new Error('This page has no #root element');
+  createRoot(root).render(<StrictMode>{content}</StrictMode>);
+}
+
+/** Starts a window that uses the whole core: connect, set the theme, then draw. */
+export async function mount(content: ReactNode) {
   const core = await loadCore();
-  followTheme(core);
-  createRoot(root).render(
-    <StrictMode>
-      <CoreProvider core={core}>{content}</CoreProvider>
-    </StrictMode>,
-  );
+  followTheme(() => core.getSnapshot().settings.theme, core.subscribe);
+  draw(<CoreProvider core={core}>{content}</CoreProvider>);
 }

@@ -58,6 +58,10 @@
   border-radius: 10px;
 }
 
+.window .pairing-window {
+  height: 340px;
+}
+
 .window-settings {
   width: 560px;
 }

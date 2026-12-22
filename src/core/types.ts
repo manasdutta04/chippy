@@ -81,6 +81,8 @@ export interface PairingCode {
   /** Seven letters and digits, as described in `pairing-code.ts`. */
   readonly text: string;
   readonly expiresAt: number;
+  /** True once it was typed wrong too often. It no longer works. */
+  readonly locked: boolean;
 }
 
 export interface Pairing {
@@ -89,6 +91,20 @@ export interface Pairing {
   readonly code: PairingCode | null;
   /** ID of the laptop that was just paired, until the user acknowledges it. */
   readonly completed: string | null;
+}
+
+/** What the pairing screens show. */
+export interface PairingState {
+  readonly platform: Platform;
+  readonly thisLaptop: PairedLaptop;
+  readonly laptops: readonly (PairedLaptop & { readonly id: string })[];
+  readonly pairing: Pairing;
+}
+
+export interface PairedLaptop {
+  readonly name: string;
+  /** Left out by the pairing window, until the installed app has a panel with colours in it. */
+  readonly flavour?: Flavour;
 }
 
 export type UpdateState =
@@ -120,9 +136,23 @@ export type InvitationResult = 'paired' | 'invalid' | 'unreachable';
 export type ShortcutResult = 'saved' | 'in-use';
 export type SystemSetting = 'clipboard' | 'accessibility' | 'firewall';
 
-export interface Core {
-  readonly getSnapshot: () => Snapshot;
+/** The part of the core that pairing needs. The installed app has only this so far. */
+export interface PairingCore {
+  readonly getSnapshot: () => PairingState;
   readonly subscribe: (listener: () => void) => () => void;
+
+  startPairing(): void;
+  joinNearby(laptopId: string, code: string): Promise<JoinResult>;
+  /**
+   * Puts a one-time invitation on the clipboard, marked so that it is never recorded or
+   * synced. Fails when there is no invitation on the clipboard afterwards.
+   */
+  copyInvitation(): Promise<void>;
+  acceptInvitation(invitation: string): Promise<InvitationResult>;
+}
+
+export interface Core extends PairingCore {
+  readonly getSnapshot: () => Snapshot;
   /** Called each time the shell shows the panel. */
   onPanelShown(listener: () => void): () => void;
 
@@ -140,12 +170,7 @@ export interface Core {
   installUpdate(): void;
   quit(): void;
 
-  startPairing(): void;
   stopPairing(): void;
-  joinNearby(laptopId: string, code: string): Promise<JoinResult>;
-  /** Puts a one-time invitation on the clipboard, marked so that it is never recorded or synced. */
-  copyInvitation(): Promise<void>;
-  acceptInvitation(invitation: string): Promise<InvitationResult>;
 
   renameLaptop(laptopId: string | null, name: string): void;
   setFlavour(laptopId: string | null, flavour: Flavour): void;

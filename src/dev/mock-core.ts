@@ -116,7 +116,7 @@ export function createMockCore(scenario: Scenario): MockCore {
     startPairing() {
       triesLeft = MAX_TRIES;
       setPairing({
-        code: { text: MOCK_CODE, expiresAt: Date.now() + CODE_LIFETIME },
+        code: { text: MOCK_CODE, expiresAt: Date.now() + CODE_LIFETIME, locked: false },
         completed: null,
       });
     },

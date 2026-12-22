@@ -10,7 +10,9 @@ export default defineConfig({
   server: { port: 5173, strictPort: true },
   build: {
     // gallery.html is left out on purpose: it is a development page and must never ship.
-    rolldownOptions: { input: [page('index.html'), page('settings.html')] },
+    rolldownOptions: {
+      input: [page('index.html'), page('settings.html'), page('pairing.html')],
+    },
   },
   test: {
     environment: 'jsdom',

@@ -1,7 +1,8 @@
 import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CoreProvider } from '../core/context';
-import type { Connection } from '../core/types';
+import { CoreProvider, PairingProvider } from '../core/context';
+import type { Connection, Core, PairingCore, PairingState } from '../core/types';
+import { PairingWindow } from '../pairing/PairingWindow';
 import { Panel, type PanelStart } from '../panel/Panel';
 import { PanelWindow } from '../panel/PanelWindow';
 import { Settings } from '../settings/Settings';
@@ -20,6 +21,8 @@ interface Entry {
   readonly scenario: Scenario;
   readonly start?: PanelStart;
   readonly textScale?: '2';
+  /** Shown the way the installed app shows it for now, without the panel around it. */
+  readonly ownWindow?: boolean;
 }
 
 const studio = { id: 'studio', name: 'Studio laptop' };
@@ -104,12 +107,30 @@ const groups: readonly { title: string; entries: readonly Entry[] }[] = [
         start: { pairing: { name: 'enter-code', laptop: studio, failed: 'wrong-code' } },
       },
       {
+        id: 'pair-locked',
+        title: 'Typed wrong too often',
+        scenario: scenarios.pairingLocked,
+        start: { pairing: { name: 'start' } },
+      },
+      {
         id: 'pair-invite',
         title: 'Different networks',
         scenario: scenarios.unpaired,
         start: { pairing: { name: 'invitation' } },
       },
       { id: 'paired', title: 'Paired', scenario: scenarios.paired },
+      {
+        id: 'own-window',
+        title: 'In its own window',
+        scenario: scenarios.pairingCode,
+        ownWindow: true,
+      },
+      {
+        id: 'own-window-paired',
+        title: 'Paired, in its own window',
+        scenario: scenarios.paired,
+        ownWindow: true,
+      },
     ],
   },
   {
@@ -164,8 +185,21 @@ function Backdrop({ theme, children }: { theme: Theme; children: ReactNode }) {
   );
 }
 
+/** The installed app does not give laptops a flavour yet. */
+function withoutFlavours(core: Core): PairingCore {
+  const { platform, thisLaptop, laptops, pairing } = core.getSnapshot();
+  const state: PairingState = {
+    platform,
+    thisLaptop: { name: thisLaptop.name },
+    laptops: laptops.map(({ id, name }) => ({ id, name })),
+    pairing,
+  };
+  return { ...core, getSnapshot: () => state };
+}
+
 function Specimen({ entry, theme }: { entry: Entry; theme: Theme }) {
   const [core] = useState(() => createMockCore(entry.scenario));
+  const [pairingCore] = useState(() => withoutFlavours(core));
   return (
     <CoreProvider core={core}>
       <Backdrop theme={theme}>
@@ -174,7 +208,13 @@ function Specimen({ entry, theme }: { entry: Entry; theme: Theme }) {
           data-platform={entry.scenario.platform}
           data-text-scale={entry.textScale}
         >
-          <Panel onClose={() => undefined} {...(entry.start && { start: entry.start })} />
+          {entry.ownWindow ? (
+            <PairingProvider core={pairingCore}>
+              <PairingWindow onClose={() => undefined} />
+            </PairingProvider>
+          ) : (
+            <Panel onClose={() => undefined} {...(entry.start && { start: entry.start })} />
+          )}
         </div>
       </Backdrop>
     </CoreProvider>

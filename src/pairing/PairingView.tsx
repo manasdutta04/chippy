@@ -1,9 +1,9 @@
 import { useState, type SubmitEvent, type ReactNode } from 'react';
 import { useCountdownNow } from '../core/clock';
-import { useCore, useSnapshot } from '../core/context';
+import { usePairingCore, usePairingState } from '../core/context';
 import { flavourNames, formatCountdown, thisLaptopLabel } from '../core/format';
 import { CODE_LENGTH, CODE_SPLIT } from '../core/pairing-code';
-import type { JoinResult, Laptop, NearbyLaptop, PairingCode } from '../core/types';
+import type { JoinResult, NearbyLaptop, PairedLaptop, PairingCode } from '../core/types';
 import { FlavourBar } from '../ui/FlavourBar';
 import { Icon } from '../ui/Icon';
 import { CodeInput } from './CodeInput';
@@ -24,10 +24,18 @@ interface PairingViewProps {
   onStep: (step: PairingStep) => void;
   onClose: () => void;
   autoFocus: boolean;
+  /** Set when the window already has a title and a close button. */
+  ownWindow?: boolean;
 }
 
-export function PairingView({ step, onStep, onClose, autoFocus }: PairingViewProps) {
-  const { laptops, pairing } = useSnapshot();
+export function PairingView({
+  step,
+  onStep,
+  onClose,
+  autoFocus,
+  ownWindow = false,
+}: PairingViewProps) {
+  const { laptops, pairing } = usePairingState();
   const paired = laptops.find(({ id }) => id === pairing.completed);
 
   if (paired) return <Paired laptop={paired} autoFocus={autoFocus} onDone={onClose} />;
@@ -35,7 +43,9 @@ export function PairingView({ step, onStep, onClose, autoFocus }: PairingViewPro
   const backToStart = () => onStep({ name: 'start' });
   switch (step.name) {
     case 'start':
-      return <Start autoFocus={autoFocus} onStep={onStep} onBack={onClose} />;
+      return (
+        <Start autoFocus={autoFocus} onStep={onStep} onBack={ownWindow ? null : onClose} />
+      );
     case 'enter-code':
       return (
         <EnterCode
@@ -53,11 +63,20 @@ export function PairingView({ step, onStep, onClose, autoFocus }: PairingViewPro
 interface ScreenProps {
   title: string;
   autoFocus: boolean;
-  onBack: () => void;
+  /** Null when the window's own title bar does the job of the header. */
+  onBack: (() => void) | null;
   children: ReactNode;
 }
 
 function Screen({ title, autoFocus, onBack, children }: ScreenProps) {
+  if (!onBack) {
+    return (
+      <main className="pairing pairing-untitled">
+        <h1 className="visually-hidden">{title}</h1>
+        {children}
+      </main>
+    );
+  }
   return (
     <>
       <header className="pairing-header">
@@ -78,14 +97,18 @@ function Screen({ title, autoFocus, onBack, children }: ScreenProps) {
 }
 
 function CodeOffer({ code }: { code: PairingCode }) {
-  const core = useCore();
-  const { thisLaptop } = useSnapshot();
+  const core = usePairingCore();
+  const { thisLaptop } = usePairingState();
   const left = code.expiresAt - useCountdownNow();
 
-  if (left <= 0) {
+  if (code.locked || left <= 0) {
     return (
-      <div className="code-offer">
-        <p>This code has expired.</p>
+      <div className="code-offer" role="status">
+        <p>
+          {code.locked
+            ? 'This code was typed wrong three times, so it has stopped working.'
+            : 'This code has expired.'}
+        </p>
         <button type="button" className="action" onClick={() => core.startPairing()}>
           Get a new code
         </button>
@@ -111,11 +134,11 @@ function CodeOffer({ code }: { code: PairingCode }) {
 interface StartProps {
   autoFocus: boolean;
   onStep: (step: PairingStep) => void;
-  onBack: () => void;
+  onBack: (() => void) | null;
 }
 
 function Start({ autoFocus, onStep, onBack }: StartProps) {
-  const { pairing } = useSnapshot();
+  const { pairing } = usePairingState();
   return (
     <Screen title="Add a laptop" autoFocus={autoFocus} onBack={onBack}>
       {pairing.code && <CodeOffer code={pairing.code} />}
@@ -124,7 +147,8 @@ function Start({ autoFocus, onStep, onBack }: StartProps) {
         <h2>Or type the code from</h2>
         {pairing.nearby.length === 0 ? (
           <p className="muted">
-            No laptops found on this network yet. Open Chippy on the other one.
+            Nothing found on this network yet. On the other laptop, open Chippy and choose “Add
+            a laptop”.
           </p>
         ) : (
           <ul>
@@ -176,7 +200,7 @@ interface EnterCodeProps {
 }
 
 function EnterCode({ laptop, failed, autoFocus, onBack }: EnterCodeProps) {
-  const core = useCore();
+  const core = usePairingCore();
   const [code, setCode] = useState('');
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState(failed);
@@ -218,12 +242,27 @@ function EnterCode({ laptop, failed, autoFocus, onBack }: EnterCodeProps) {
   );
 }
 
+const copyLabels = {
+  ready: 'Copy invitation',
+  copying: 'Copying',
+  copied: 'Invitation copied',
+  failed: 'Copy invitation',
+} as const;
+
 function Invitation({ autoFocus, onBack }: { autoFocus: boolean; onBack: () => void }) {
-  const core = useCore();
-  const [copied, setCopied] = useState(false);
+  const core = usePairingCore();
+  const [copy, setCopy] = useState<'ready' | 'copying' | 'copied' | 'failed'>('ready');
   const [text, setText] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+
+  const copyInvitation = () => {
+    setCopy('copying');
+    core.copyInvitation().then(
+      () => setCopy('copied'),
+      () => setCopy('failed'),
+    );
+  };
 
   const accept = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -243,16 +282,25 @@ function Invitation({ autoFocus, onBack }: { autoFocus: boolean; onBack: () => v
       <section className="invitation">
         <h2>From this laptop</h2>
         <p className="muted">
-          Copy an invitation and send it to your other laptop. It works once. Anyone who has it
-          can pair, so keep it private.
+          Copy an invitation and send it to your other laptop. It works once, for 10 minutes.
+          Anyone who has it can pair, so keep it private.
         </p>
         <button
           type="button"
           className="action"
-          onClick={() => void core.copyInvitation().then(() => setCopied(true))}
+          disabled={copy === 'copying'}
+          onClick={copyInvitation}
         >
-          {copied ? 'Invitation copied' : 'Copy invitation'}
+          {copyLabels[copy]}
         </button>
+        <div role="status">
+          {copy === 'failed' && (
+            <p className="problem">
+              <Icon name="alert" />
+              <span>Couldn’t copy an invitation. Try again.</span>
+            </p>
+          )}
+        </div>
       </section>
 
       <form className="invitation" onSubmit={(event) => void accept(event)}>
@@ -291,32 +339,38 @@ function Invitation({ autoFocus, onBack }: { autoFocus: boolean; onBack: () => v
 }
 
 interface PairedProps {
-  laptop: Laptop;
+  laptop: PairedLaptop;
   autoFocus: boolean;
   onDone: () => void;
 }
 
 /** Both screens show this. It is also where people learn what the colours mean. */
 function Paired({ laptop, autoFocus, onDone }: PairedProps) {
-  const { platform, thisLaptop } = useSnapshot();
+  const { platform, thisLaptop } = usePairingState();
   return (
     <main className="pairing paired">
       <h1>Paired with {laptop.name}</h1>
-      <p className="muted">
-        Copy something on either laptop. Its colour shows where it came from.
-      </p>
-      <ul className="laptop-pair">
-        <li>
-          <FlavourBar flavour={thisLaptop.flavour} />
-          <span>{thisLaptopLabel(platform)}</span>
-          <span className="muted">{flavourNames[thisLaptop.flavour]}</span>
-        </li>
-        <li>
-          <FlavourBar flavour={laptop.flavour} />
-          <span>{laptop.name}</span>
-          <span className="muted">{flavourNames[laptop.flavour]}</span>
-        </li>
-      </ul>
+      {thisLaptop.flavour && laptop.flavour ? (
+        <>
+          <p className="muted">
+            Copy something on either laptop. Its colour shows where it came from.
+          </p>
+          <ul className="laptop-pair">
+            <li>
+              <FlavourBar flavour={thisLaptop.flavour} />
+              <span>{thisLaptopLabel(platform)}</span>
+              <span className="muted">{flavourNames[thisLaptop.flavour]}</span>
+            </li>
+            <li>
+              <FlavourBar flavour={laptop.flavour} />
+              <span>{laptop.name}</span>
+              <span className="muted">{flavourNames[laptop.flavour]}</span>
+            </li>
+          </ul>
+        </>
+      ) : (
+        <p className="muted">Copy something on either laptop, then paste it on the other.</p>
+      )}
       <button
         type="button"
         className="action action-primary"

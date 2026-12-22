@@ -16,6 +16,20 @@
   text-wrap: pretty;
 }
 
+.pairing-window {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+}
+
+.pairing-untitled {
+  padding-top: 16px;
+}
+
 .pairing strong {
   font-weight: 600;
 }
@@ -157,6 +171,10 @@
 
 .paired p {
   margin-top: 4px;
+}
+
+.paired p + .action-primary {
+  margin-top: 16px;
 }
 
 .paired .flavour-bar::before {
