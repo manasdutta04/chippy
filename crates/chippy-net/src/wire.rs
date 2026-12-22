@@ -1,0 +1,352 @@
+//! Messages between laptops.
+//!
+//! Every message is a type byte, a big-endian length and that many bytes. Types this version
+//! does not know are skipped, so later versions can add some. Everything read here is
+//! untrusted.
+
+use std::{str, sync::Arc, time::Duration};
+
+use chippy_core::{Body, ClipId, MAX_TEXT_BYTES, Time};
+use iroh::endpoint::{RecvStream, SendStream};
+
+use crate::clock;
+
+pub const VERSION: u16 = 1;
+
+const CLIP_HEADER: usize = 8 + 8 + 8 + 8 + 1;
+const MAX_PAYLOAD: usize = MAX_TEXT_BYTES + CLIP_HEADER;
+const MAX_NAME_BYTES: usize = 256;
+const MAX_NAME_CHARS: usize = 40;
+
+const HELLO: u8 = 1;
+const CLIP: u8 = 2;
+const ACK: u8 = 3;
+const PAIR: u8 = 4;
+const PAIRED: u8 = 5;
+
+const FORMAT_TEXT: u8 = 0;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Message {
+    /// First on every sync connection, in both directions.
+    Hello {
+        version: u16,
+        name: String,
+    },
+    Clip {
+        id: ClipId,
+        age: Duration,
+        order: u64,
+        /// `None` when a newer version sent a kind of clip this one does not know.
+        body: Option<Body>,
+    },
+    Ack(ClipId),
+    /// Asks to pair, with the secret from the ticket.
+    Pair {
+        secret: Secret,
+        name: String,
+    },
+    Paired {
+        name: String,
+    },
+}
+
+/// The one-time secret in a pairing ticket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Secret(pub [u8; 32]);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(hidden)")
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum WireError {
+    #[error("the connection ended")]
+    Closed,
+    #[error("a message was too long")]
+    TooLong,
+    #[error("a message was malformed")]
+    Malformed,
+}
+
+impl Message {
+    fn encode(&self) -> Vec<u8> {
+        let (kind, payload) = match self {
+            Message::Hello { version, name } => {
+                (HELLO, [&version.to_be_bytes(), name.as_bytes()].concat())
+            }
+            Message::Clip {
+                id,
+                age,
+                order,
+                body,
+            } => {
+                let text = match body {
+                    Some(Body::Text(text)) => text.as_bytes(),
+                    None => &[],
+                };
+                let age = u64::try_from(age.as_millis()).unwrap_or(u64::MAX);
+                let content = [
+                    &encode_id(*id)[..],
+                    &age.to_be_bytes(),
+                    &order.to_be_bytes(),
+                    &[FORMAT_TEXT],
+                    text,
+                ]
+                .concat();
+                (CLIP, content)
+            }
+            Message::Ack(id) => (ACK, encode_id(*id).to_vec()),
+            Message::Pair { secret, name } => {
+                (PAIR, [secret.0.as_slice(), name.as_bytes()].concat())
+            }
+            Message::Paired { name } => (PAIRED, name.as_bytes().to_vec()),
+        };
+        let mut frame = Vec::with_capacity(5 + payload.len());
+        frame.push(kind);
+        // Payloads are built above from content that is already limited to about 1 MB.
+        frame.extend(
+            u32::try_from(payload.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
+        frame.extend(payload);
+        frame
+    }
+
+    /// `Ok(None)` means a type this version does not know.
+    fn decode(kind: u8, payload: &[u8]) -> Result<Option<Self>, WireError> {
+        let message = match kind {
+            HELLO => {
+                let (version, name) = split::<2>(payload)?;
+                Message::Hello {
+                    version: u16::from_be_bytes(version),
+                    name: decode_name(name)?,
+                }
+            }
+            CLIP => {
+                let (id, rest) = decode_id(payload)?;
+                let (age, rest) = split::<8>(rest)?;
+                let (order, rest) = split::<8>(rest)?;
+                let ([format], content) = split::<1>(rest)?;
+                let body = match format {
+                    FORMAT_TEXT if content.len() > MAX_TEXT_BYTES => {
+                        return Err(WireError::TooLong);
+                    }
+                    FORMAT_TEXT => {
+                        let text = str::from_utf8(content).map_err(|_| WireError::Malformed)?;
+                        Some(Body::Text(Arc::from(text)))
+                    }
+                    _ => None,
+                };
+                Message::Clip {
+                    id,
+                    age: Duration::from_millis(u64::from_be_bytes(age)),
+                    order: u64::from_be_bytes(order),
+                    body,
+                }
+            }
+            ACK => match decode_id(payload)? {
+                (id, []) => Message::Ack(id),
+                _ => return Err(WireError::Malformed),
+            },
+            PAIR => {
+                let (secret, name) = split::<32>(payload)?;
+                Message::Pair {
+                    secret: Secret(secret),
+                    name: decode_name(name)?,
+                }
+            }
+            PAIRED => Message::Paired {
+                name: decode_name(payload)?,
+            },
+            _ => return Ok(None),
+        };
+        Ok(Some(message))
+    }
+}
+
+fn split<const N: usize>(bytes: &[u8]) -> Result<([u8; N], &[u8]), WireError> {
+    let (head, rest) = bytes.split_first_chunk::<N>().ok_or(WireError::Malformed)?;
+    Ok((*head, rest))
+}
+
+fn encode_id(id: ClipId) -> [u8; 16] {
+    let mut bytes = [0; 16];
+    bytes[..8].copy_from_slice(&id.session.to_be_bytes());
+    bytes[8..].copy_from_slice(&id.number.to_be_bytes());
+    bytes
+}
+
+fn decode_id(bytes: &[u8]) -> Result<(ClipId, &[u8]), WireError> {
+    let (session, rest) = split::<8>(bytes)?;
+    let (number, rest) = split::<8>(rest)?;
+    let id = ClipId {
+        session: u64::from_be_bytes(session),
+        number: u64::from_be_bytes(number),
+    };
+    Ok((id, rest))
+}
+
+fn decode_name(bytes: &[u8]) -> Result<String, WireError> {
+    if bytes.len() > MAX_NAME_BYTES {
+        return Err(WireError::TooLong);
+    }
+    let name = str::from_utf8(bytes).map_err(|_| WireError::Malformed)?;
+    Ok(clean_name(name))
+}
+
+/// A name that is safe to show: one line, no invisible direction changes, not too long.
+pub fn clean_name(name: &str) -> String {
+    let is_direction = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let name: String = name
+        .chars()
+        .filter(|&c| !c.is_control() && !is_direction(c))
+        .take(MAX_NAME_CHARS)
+        .collect();
+    let name = name.trim();
+    if name.is_empty() {
+        "Laptop".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+pub async fn send(stream: &mut SendStream, message: &Message) -> Result<(), WireError> {
+    stream
+        .write_all(&message.encode())
+        .await
+        .map_err(|_| WireError::Closed)
+}
+
+/// Reads the next message this version knows, and when it started to arrive.
+pub async fn receive(stream: &mut RecvStream) -> Result<(Message, Time), WireError> {
+    loop {
+        let mut header = [0; 5];
+        read(stream, &mut header).await?;
+        // Taken before the content, so a large clip on a slow network does not look newer.
+        let arrived = clock::now();
+        let [kind, length @ ..] = header;
+        let length = usize::try_from(u32::from_be_bytes(length)).unwrap_or(usize::MAX);
+        if length > MAX_PAYLOAD {
+            return Err(WireError::TooLong);
+        }
+        let mut payload = vec![0; length];
+        read(stream, &mut payload).await?;
+        if let Some(message) = Message::decode(kind, &payload)? {
+            return Ok((message, arrived));
+        }
+    }
+}
+
+async fn read(stream: &mut RecvStream, buffer: &mut [u8]) -> Result<(), WireError> {
+    stream
+        .read_exact(buffer)
+        .await
+        .map_err(|_| WireError::Closed)
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn round_trip(message: &Message) -> Message {
+        let frame = message.encode();
+        let length = u32::from_be_bytes(frame[1..5].try_into().unwrap()) as usize;
+        assert_eq!(length, frame.len() - 5);
+        Message::decode(frame[0], &frame[5..]).unwrap().unwrap()
+    }
+
+    #[test]
+    fn messages_survive_the_trip() {
+        let id = ClipId {
+            session: 7,
+            number: 9,
+        };
+        for message in [
+            Message::Hello {
+                version: 1,
+                name: "MacBook".into(),
+            },
+            Message::Clip {
+                id,
+                age: Duration::from_millis(1234),
+                order: 5,
+                body: Some(Body::Text(" tabs\t\r\nবাংলা ".into())),
+            },
+            Message::Ack(id),
+            Message::Pair {
+                secret: Secret([3; 32]),
+                name: "ThinkPad".into(),
+            },
+            Message::Paired {
+                name: "MacBook".into(),
+            },
+        ] {
+            assert_eq!(round_trip(&message), message);
+        }
+    }
+
+    #[test]
+    fn newer_message_types_and_clip_formats_are_not_errors() {
+        assert_eq!(Message::decode(200, b"future"), Ok(None));
+        let mut frame = Message::Clip {
+            id: ClipId {
+                session: 1,
+                number: 1,
+            },
+            age: Duration::ZERO,
+            order: 1,
+            body: None,
+        }
+        .encode();
+        frame[4 + CLIP_HEADER] = 9;
+        frame.extend([0xff; 4]);
+        let clip = Message::decode(CLIP, &frame[5..]).unwrap().unwrap();
+        assert!(matches!(clip, Message::Clip { body: None, .. }));
+    }
+
+    #[test]
+    fn bad_input_is_refused() {
+        assert_eq!(Message::decode(ACK, &[0; 17]), Err(WireError::Malformed));
+        assert_eq!(
+            Message::decode(CLIP, &[0; CLIP_HEADER - 1]),
+            Err(WireError::Malformed)
+        );
+        let mut clip = vec![0; CLIP_HEADER];
+        clip.push(0xff);
+        assert_eq!(Message::decode(CLIP, &clip), Err(WireError::Malformed));
+        let long = vec![b'x'; CLIP_HEADER + MAX_TEXT_BYTES + 1];
+        let long = [&[0; CLIP_HEADER], &long[CLIP_HEADER..]].concat();
+        assert_eq!(Message::decode(CLIP, &long), Err(WireError::TooLong));
+    }
+
+    #[test]
+    fn names_are_made_safe_to_show() {
+        assert_eq!(clean_name("  Mac\nBook\u{202e} "), "MacBook");
+        assert_eq!(clean_name("\u{7}"), "Laptop");
+        assert_eq!(clean_name(&"é".repeat(200)).chars().count(), 40);
+    }
+
+    proptest! {
+        #[test]
+        fn no_input_makes_the_parser_panic(kind in 0..8u8, payload in prop::collection::vec(any::<u8>(), 0..400)) {
+            let _ = Message::decode(kind, &payload);
+        }
+
+        #[test]
+        fn any_text_arrives_unchanged(text in ".*", session: u64, number: u64) {
+            let message = Message::Clip {
+                id: ClipId { session, number },
+                age: Duration::ZERO,
+                order: 1,
+                body: Some(Body::Text(text.into())),
+            };
+            prop_assert_eq!(round_trip(&message), message);
+        }
+    }
+}

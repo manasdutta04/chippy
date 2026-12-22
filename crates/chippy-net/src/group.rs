@@ -1,0 +1,503 @@
+//! The task that owns all sync state. Everything else sends it messages.
+
+use std::{collections::BTreeMap, net::IpAddr, sync::Arc, time::Duration};
+
+use chippy_core::{Action, Body, Clip, Engine, LocalChange, Time};
+use iroh::{Endpoint, EndpointId, Watcher, endpoint::Connection};
+use n0_future::StreamExt;
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
+    task::AbortHandle,
+    time::{MissedTickBehavior, interval, timeout},
+};
+
+use crate::{
+    clock,
+    lan::Lan,
+    link::{self, Greeted, Link, LinkEvent},
+    node::{NodeEvent, Peer, PeerStatus, Reach, laptop},
+    pairing::{self, Offer, Request, Ticket},
+    wire::clean_name,
+};
+
+const TICK: Duration = Duration::from_secs(2);
+/// A gap this long between ticks means the laptop was asleep.
+const ASLEEP: Duration = Duration::from_secs(10);
+/// First attempts are short, because the network may only just be coming back.
+const DIAL_LIMITS: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+];
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+const MAX_LINKS: usize = 4;
+/// Strangers can open connections, so only this many may be unidentified at once.
+const MAX_UNIDENTIFIED: usize = 32;
+const HANDSHAKE: Duration = Duration::from_secs(15);
+
+pub enum Control {
+    Clipboard(LocalChange),
+    Offer(Offer),
+    Paired(Peer),
+    Remove(EndpointId),
+    Close(oneshot::Sender<()>),
+}
+
+enum Input {
+    Knock(Connection, OwnedSemaphorePermit),
+    PairRequest(Request),
+    Greeted(Greeted),
+    DialFailed {
+        id: EndpointId,
+        attempt: u64,
+    },
+    Link {
+        id: EndpointId,
+        number: usize,
+        event: LinkEvent,
+    },
+    AddressChanged,
+}
+
+pub struct Group {
+    endpoint: Endpoint,
+    name: Arc<str>,
+    engine: Engine,
+    members: BTreeMap<EndpointId, Member>,
+    offer: Option<Offer>,
+    local_changes: u64,
+    attempts: u64,
+    lan: Option<Lan>,
+    reported: Option<Vec<PeerStatus>>,
+    events: mpsc::UnboundedSender<NodeEvent>,
+    inputs: mpsc::Sender<Input>,
+    input: mpsc::Receiver<Input>,
+}
+
+struct Member {
+    name: String,
+    /// Usually one. Both laptops may connect at the same moment, and then there are two until
+    /// the laptop with the lower ID closes one. The last is used for sending.
+    links: Vec<Link>,
+    dial: Option<Dial>,
+    dial_at: Time,
+    failures: u32,
+}
+
+struct Dial {
+    attempt: u64,
+    task: AbortHandle,
+}
+
+impl Drop for Dial {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Member {
+    fn dial_soon(&mut self) {
+        self.failures = 0;
+        self.dial_at = clock::now();
+        self.dial = None;
+    }
+}
+
+impl Group {
+    pub fn new(
+        endpoint: Endpoint,
+        name: Arc<str>,
+        peers: Vec<Peer>,
+        lan: Option<Lan>,
+        events: mpsc::UnboundedSender<NodeEvent>,
+    ) -> Self {
+        let (inputs, input) = mpsc::channel(64);
+        let mut group = Group {
+            engine: Engine::new(laptop(endpoint.id()), rand::random()),
+            endpoint,
+            name,
+            members: BTreeMap::new(),
+            offer: None,
+            local_changes: 0,
+            attempts: 0,
+            lan,
+            reported: None,
+            events,
+            inputs,
+            input,
+        };
+        for peer in peers {
+            group.add(peer);
+        }
+        group
+    }
+
+    pub async fn run(
+        mut self,
+        mut controls: mpsc::UnboundedReceiver<Control>,
+        mut found: mpsc::Receiver<EndpointId>,
+    ) {
+        let watcher = tokio::spawn(watch_addresses(self.endpoint.clone(), self.inputs.clone()));
+        let unidentified = Arc::new(Semaphore::new(MAX_UNIDENTIFIED));
+        let mut ticks = interval(TICK);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut last_tick = clock::now();
+        let mut done = None;
+
+        loop {
+            self.dial_missing();
+            self.report();
+            tokio::select! {
+                control = controls.recv() => match control {
+                    Some(Control::Close(reply)) => {
+                        done = Some(reply);
+                        break;
+                    }
+                    Some(control) => self.control(control),
+                    None => break,
+                },
+                Some(input) = self.input.recv() => self.input(input),
+                Some(id) = found.recv() => self.found(id),
+                Some(incoming) = self.endpoint.accept() => {
+                    let Ok(permit) = unidentified.clone().try_acquire_owned() else {
+                        incoming.refuse();
+                        continue;
+                    };
+                    let inputs = self.inputs.clone();
+                    tokio::spawn(async move {
+                        if let Ok(Ok(connection)) = timeout(HANDSHAKE, incoming).await {
+                            let _ = inputs.send(Input::Knock(connection, permit)).await;
+                        }
+                    });
+                }
+                _ = ticks.tick() => {
+                    let now = clock::now();
+                    if now.since(last_tick) > ASLEEP {
+                        self.woke_up();
+                    }
+                    last_tick = now;
+                }
+            }
+        }
+
+        watcher.abort();
+        if let Some(lan) = &self.lan {
+            lan.stop();
+        }
+        self.members.clear();
+        self.endpoint.close().await;
+        if let Some(done) = done {
+            let _ = done.send(());
+        }
+    }
+
+    fn control(&mut self, control: Control) {
+        match control {
+            Control::Clipboard(change) => {
+                self.local_changes += 1;
+                let change = match change {
+                    // A ticket would let whoever sees it pair, so it goes nowhere.
+                    LocalChange::Copied(Body::Text(text)) if Ticket::is_ticket(&text) => {
+                        LocalChange::Other
+                    }
+                    change => change,
+                };
+                let actions = self.engine.local_change(clock::now(), change);
+                self.act(actions);
+            }
+            Control::Offer(offer) => self.offer = Some(offer),
+            Control::Paired(peer) => self.add(peer),
+            Control::Remove(id) => {
+                self.engine.remove_peer(laptop(id));
+                // Dropping the links closes them.
+                self.members.remove(&id);
+            }
+            // The loop deals with this one.
+            Control::Close(_) => {}
+        }
+    }
+
+    fn input(&mut self, input: Input) {
+        match input {
+            Input::Knock(connection, permit) => self.knock(connection, permit),
+            Input::PairRequest(request) => self.pair(request),
+            Input::Greeted(greeted) => self.link_up(greeted),
+            Input::DialFailed { id, attempt } => {
+                if let Some(member) = self.members.get_mut(&id)
+                    && member
+                        .dial
+                        .as_ref()
+                        .is_some_and(|dial| dial.attempt == attempt)
+                {
+                    member.dial = None;
+                    member.failures += 1;
+                    member.dial_at = Time(clock::now().0 + pause_after(member.failures));
+                }
+            }
+            Input::Link { id, number, event } => self.link_event(id, number, event),
+            Input::AddressChanged => {
+                tracing::info!("the network changed");
+                if let Some(lan) = &self.lan {
+                    lan.restart();
+                }
+                for member in self.members.values_mut() {
+                    member.dial_soon();
+                }
+            }
+        }
+    }
+
+    /// Someone connected and proved which key they hold.
+    fn knock(&mut self, connection: Connection, permit: OwnedSemaphorePermit) {
+        let inputs = self.inputs.clone();
+        if connection.alpn() == pairing::ALPN && self.offer.is_some() {
+            tokio::spawn(async move {
+                if let Some(request) = pairing::read_request(&connection).await {
+                    let _ = inputs.send(Input::PairRequest(request)).await;
+                }
+                drop(permit);
+            });
+        } else if connection.alpn() == link::ALPN
+            && self.members.contains_key(&connection.remote_id())
+        {
+            let name = self.name.clone();
+            tokio::spawn(async move {
+                if let Some(greeted) = link::answer(connection, &name).await {
+                    let _ = inputs.send(Input::Greeted(greeted)).await;
+                }
+                drop(permit);
+            });
+        } else {
+            connection.close(1u32.into(), b"not paired");
+        }
+    }
+
+    fn pair(&mut self, request: Request) {
+        let now = clock::now();
+        let accepts = |offer: &Offer| offer.accepts(&request.secret, now);
+        if !self.offer.as_ref().is_some_and(accepts) {
+            request.refuse();
+            return;
+        }
+        self.offer = None;
+        self.add(request.peer.clone());
+        let name = self.name.clone();
+        tokio::spawn(async move { request.accept(&name).await });
+    }
+
+    fn add(&mut self, peer: Peer) {
+        if peer.id == self.endpoint.id() {
+            return;
+        }
+        self.engine.add_peer(laptop(peer.id));
+        let member = self.members.entry(peer.id).or_insert_with(|| Member {
+            name: String::new(),
+            links: Vec::new(),
+            dial: None,
+            dial_at: clock::now(),
+            failures: 0,
+        });
+        member.name = clean_name(&peer.name);
+        member.dial_soon();
+    }
+
+    /// A paired laptop showed up on this network.
+    fn found(&mut self, id: EndpointId) {
+        if let Some(member) = self.members.get_mut(&id)
+            && member.links.is_empty()
+            && member.dial.is_none()
+        {
+            member.dial_soon();
+        }
+    }
+
+    fn link_up(&mut self, greeted: Greeted) {
+        let id = greeted.connection.remote_id();
+        // The laptop may have been removed while it was saying hello.
+        let Some(member) = self.members.get_mut(&id) else {
+            greeted.connection.close(1u32.into(), b"not paired");
+            return;
+        };
+        tracing::info!("connected");
+        member.name.clone_from(&greeted.name);
+        member.failures = 0;
+        member.dial = None;
+
+        let inputs = self.inputs.clone();
+        let link = Link::start(greeted, move |number, event| {
+            let inputs = inputs.clone();
+            async move {
+                let _ = inputs.send(Input::Link { id, number, event }).await;
+            }
+        });
+        // Only one side may choose, or each could close the link the other kept.
+        if self.endpoint.id() < id {
+            member.links.clear();
+        } else if member.links.len() >= MAX_LINKS {
+            member.links.remove(0);
+        }
+        member.links.push(link);
+        let actions = self.engine.connected(laptop(id));
+        self.act(actions);
+    }
+
+    fn link_event(&mut self, id: EndpointId, number: usize, event: LinkEvent) {
+        let Some(member) = self.members.get_mut(&id) else {
+            return;
+        };
+        let Some(index) = member.links.iter().position(|link| link.number == number) else {
+            return;
+        };
+        match event {
+            LinkEvent::Clip {
+                id: clip,
+                copied_at,
+                order,
+                body,
+            } => {
+                member.links[index].acknowledge(clip);
+                let Some(body) = body else {
+                    return;
+                };
+                let clip = Clip {
+                    id: clip,
+                    origin: laptop(id),
+                    copied_at,
+                    order,
+                    body,
+                };
+                let now = clock::now();
+                let delay = now.since(copied_at);
+                tracing::info!(?delay, "received a clip");
+                let actions = self.engine.received(now, clip);
+                self.act(actions);
+            }
+            LinkEvent::Ack(clip) => self.engine.acknowledged(laptop(id), clip),
+            LinkEvent::Closed => {
+                let was_sending = index + 1 == member.links.len();
+                member.links.remove(index);
+                if member.links.is_empty() {
+                    tracing::info!("disconnected");
+                    member.dial_soon();
+                    self.engine.disconnected(laptop(id));
+                } else if was_sending {
+                    // Whatever that link did not deliver goes out on the one that is left.
+                    let actions = self.engine.connected(laptop(id));
+                    self.act(actions);
+                }
+            }
+        }
+    }
+
+    fn woke_up(&mut self) {
+        tracing::info!("woke up, reconnecting");
+        // The other laptops gave up on these connections while this one slept.
+        for (id, member) in &mut self.members {
+            member.links.clear();
+            member.dial_soon();
+            self.engine.disconnected(laptop(*id));
+        }
+        if let Some(lan) = &self.lan {
+            lan.restart();
+        }
+        let endpoint = self.endpoint.clone();
+        tokio::spawn(async move { endpoint.network_change().await });
+    }
+
+    fn dial_missing(&mut self) {
+        let now = clock::now();
+        for (&id, member) in &mut self.members {
+            if !member.links.is_empty() || member.dial.is_some() || now < member.dial_at {
+                continue;
+            }
+            self.attempts += 1;
+            let attempt = self.attempts;
+            let step = usize::try_from(member.failures).unwrap_or(usize::MAX);
+            let limit = DIAL_LIMITS[step.min(DIAL_LIMITS.len() - 1)];
+            let (endpoint, name) = (self.endpoint.clone(), self.name.clone());
+            let inputs = self.inputs.clone();
+            let task = tokio::spawn(async move {
+                let input = match link::dial(&endpoint, id, &name, limit).await {
+                    Some(greeted) => Input::Greeted(greeted),
+                    None => Input::DialFailed { id, attempt },
+                };
+                let _ = inputs.send(input).await;
+            });
+            member.dial = Some(Dial {
+                attempt,
+                task: task.abort_handle(),
+            });
+        }
+    }
+
+    fn act(&self, actions: Vec<Action>) {
+        for action in actions {
+            match action {
+                Action::Send { to, clip } => {
+                    let link = EndpointId::from_bytes(&to.0)
+                        .ok()
+                        .and_then(|id| self.members.get(&id)?.links.last());
+                    if let Some(link) = link {
+                        link.send(clip);
+                    }
+                }
+                Action::WriteClipboard(body) => {
+                    let _ = self.events.send(NodeEvent::Write {
+                        body,
+                        after: self.local_changes,
+                    });
+                }
+            }
+        }
+    }
+
+    fn report(&mut self) {
+        let status = self
+            .members
+            .iter()
+            .map(|(&id, member)| PeerStatus {
+                peer: Peer {
+                    id,
+                    name: member.name.clone(),
+                },
+                reach: match member.links.last() {
+                    None => Reach::Offline,
+                    Some(link) if link.is_relayed() => Reach::Relayed,
+                    Some(_) => Reach::Direct,
+                },
+            })
+            .collect();
+        if self.reported.as_ref() != Some(&status) {
+            self.reported = Some(status.clone());
+            let _ = self.events.send(NodeEvent::Peers(status));
+        }
+    }
+}
+
+fn pause_after(failures: u32) -> Duration {
+    let doubled = 2u64.saturating_pow(failures.saturating_sub(1).min(8));
+    Duration::from_secs(doubled).min(LONGEST_PAUSE)
+}
+
+/// Reports when this laptop's own IP addresses change, which means another network.
+async fn watch_addresses(endpoint: Endpoint, inputs: mpsc::Sender<Input>) {
+    // Public IPv4 addresses are left out. They belong to the router and come and go as iroh
+    // learns about them.
+    let is_own = |ip: &IpAddr| match ip {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(_) => true,
+    };
+    let mut changes = endpoint.watch_addr().stream();
+    let mut known = None;
+    while let Some(addr) = changes.next().await {
+        let mut ips: Vec<_> = addr.ip_addrs().map(|addr| addr.ip()).collect();
+        ips.retain(is_own);
+        ips.sort_unstable();
+        ips.dedup();
+        let changed = known.as_ref().is_some_and(|known| *known != ips);
+        known = Some(ips);
+        if changed && inputs.send(Input::AddressChanged).await.is_err() {
+            return;
+        }
+    }
+}
