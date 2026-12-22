@@ -29,7 +29,7 @@ Every message is a type (1 byte), a length (4 bytes) and that many bytes. Number
 | 6    | Exchange | one half of the code exchange (33)                                     |
 | 7    | Confirm  | proof (32), laptop name                                                |
 
-- Names are UTF-8, at most 256 bytes. Control and text direction characters are removed.
+- Names are UTF-8, at most 256 bytes. Control and text direction characters are removed. A laptop that is given another name connects again, because Hello is the only place for a name. A name that the user gives to another laptop stays on their own.
 - Clip format 0 is UTF-8 text, at most 1 MB. Clips in an unknown format are acknowledged and ignored.
 - Session is random for each run of the app. With number, it identifies a clip.
 - The receiver subtracts the age and half the round trip from its own clock to get the time of the copy. The laptops' clocks are never compared.

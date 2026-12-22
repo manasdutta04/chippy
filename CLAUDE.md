@@ -22,18 +22,19 @@ Pages in development: `/` is the panel, `/settings.html` is the settings window 
 
 ## Where things are
 
-The tray app syncs text, pairs with a code, and has the panel (M3). The panel uses `PanelCore` in `src/core/types.ts` and pastes into the app in use, on Windows only. "Add a laptop" is a window of its own and uses `PairingCore`. The tray menu still has what the panel lacks: unpairing and ignoring an app. Settings are finished but not connected: they run against a mock of the full `Core`.
+The tray app syncs text and has three windows (M4), each with its own part of the contract in `src/core/types.ts`: the panel (`PanelCore`), which pastes into the app in use on Windows only, "Add a laptop" (`PairingCore`), which opens by itself on the first start, and settings (`SettingsCore`). The mock in `src/dev/` has all three at once. Updates and diagnostics are not built, and the settings leave them out.
 
 ```
 crates/chippy-core/       which clip wins, history, echoes, ignored apps, what a clip looks like; no OS or network code
 crates/chippy-clipboard/  watches and writes the clipboard on macOS and Windows
 crates/chippy-net/        connections, wire format, pairing
 crates/chippy-sync/       joins clipboard and network
-src-tauri/                tray app: panel window, where it goes, pasting, flavours, shortcut
+src-tauri/                tray app: the three windows, saved settings, pasting, flavours, shortcut
+src-tauri/shapes/         what each window is sent, as files that both sides test against
 
 src/core/      contract with the core, formatting, clock, theme
 src/panel/     the panel: chips, notices, keyboard, full text
-src/pairing/   pairing screens, shown inside the panel or in their own window
+src/pairing/   the window for adding a laptop
 src/settings/  settings window
 src/ui/        icons, flavour bar, shared controls
 src/styles/    design tokens and base styles
@@ -52,7 +53,8 @@ src/dev/       mock core, scenarios and gallery; never shipped
 - Colours come from `src/styles/tokens.css`. A test fails if a component has a raw colour or a pair misses AA contrast.
 - Flavours only ever mark which laptop something belongs to, always next to its name.
 - A window can only call commands listed in `src-tauri/build.rs` and allowed in `src-tauri/capabilities/`.
-- `PairingState` in TypeScript and `View` in `src-tauri/src/pairing.rs` must match. So must `PanelState` and `View` in `panel.rs`, and the code alphabet in `pairing-code.ts` and `code.rs`.
+- What a window is sent must match on both sides: `PairingState`, `PanelState` and `SettingsState` in TypeScript, and `View` in `pairing.rs`, `panel.rs` and `settings.rs`. Change the file in `src-tauri/shapes/` with them. So must the code alphabet in `pairing-code.ts` and `code.rs`.
+- Settings are saved through `prefs::change`, which also tells everything that shows or uses them.
 - The panel's window is hidden, never closed, and its page is kept up to date while hidden. Nothing may hold the panel's lock while it calls into a window.
 - A test that needs the keyboard or the front of the screen must not run while someone uses the laptop. Send key events to the page instead.
 - New visual states get a scenario in `src/dev/scenarios.ts` and an entry in the gallery.

@@ -2,6 +2,39 @@
 
 Newest first. Each entry says what was chosen and why.
 
+## 2026-12-22: M4, pairing and first launch
+
+First launch:
+
+- **The first time Chippy starts, "Add a laptop" opens by itself.** "The first time" means that no laptop has ever been paired on this computer. Windows 11 hides the icon of a new app, so otherwise there would be nothing to see.
+- **Adding a laptop stays in a window of its own**, which was open since M3. The panel closes when the keyboard goes elsewhere, and pairing must survive a look at the other laptop or a switch to another app for an invitation. The screens for pairing inside the panel are gone.
+- **After 10 seconds without finding a laptop, the window says what may be in the way**: both laptops need the window open and the same Wi-Fi, and a firewall or, on a Mac, the permission for the local network. A button opens the right page of the system's settings. Invitations work without any of that, and their link is right below.
+- **The window that confirms the pairing says how to open Chippy**, with the shortcut if it works and the icon if not.
+- **Chippy sets itself to start at login when the first laptop is paired**, and that window says so. It only syncs while it runs, and someone who pairs a laptop means to use it. It does this once. After that the setting is the user's.
+
+Settings:
+
+- **Updates and diagnostics are left out of the settings.** Both are M5. The screens for them exist and appear when the app can do them.
+- **This laptop's name is what the other laptops are told. A name given to another laptop stays on this one.** One is how a laptop introduces itself, the other is a nickname. Renaming this laptop makes it connect again, because laptops say their name when they connect.
+- **A colour chosen in settings is this laptop's own view.** Nothing is sent, so the other laptop keeps showing the colours it had. Sending them would be a change to the protocol, and can come when someone misses it.
+- **An app to ignore is chosen from the apps that are open**, not from a file dialog. It can then be added before anything was copied from it, it is named the way the rules will see it, and it works the same on both systems. Store apps on Windows are missing from the list, because their windows belong to one shared program.
+- **The password managers that are ignored from the start are named in one sentence**, not listed one by one. One that the user chose to record after all gets a line with "Ignore again".
+- **The tray menu loses "Unpair" and gains "Settings".** It keeps "Ignore copies from …", which is the quickest way after a copy went somewhere it should not have.
+- **Clearing the history also stops clips that were still waiting for a laptop that is offline.** As with removing one clip.
+- **The theme is given to the system, not to the pages.** Tauri tells each window and its web view which theme to use, and the pages follow as if the system had changed.
+- **A shortcut is refused if it types a character**, as the usual one is checked at start. The old one stays until a new one works.
+- **One settings file.** It began as the rules of M2 and now holds the shortcut, theme, names and one flag as well. The rules stay at the top of the file, so the file from M2 still reads.
+- **The shapes that the windows get are files that both sides test against**: `src-tauri/shapes/`. The Rust tests compare what they send with the file, and the UI's tests draw each window from it. Before, each side had its own idea, and the settings window crashed on a field that only one of them knew.
+
+Not done:
+
+- **Noticing a firewall by itself.** Windows can be asked which rules exist for an app, which needs its COM interface. For now only the window for adding a laptop gives the hint, when it matters.
+- **Permission guidance on a Mac** is words and a button that opens Privacy & Security. Nobody has seen either on a Mac.
+
+Dependencies:
+
+- **`tauri-plugin-autostart`** is Tauri's own plugin for starting at login. On Windows it writes one value in the user's part of the registry. On a Mac it makes a launch agent, which cannot be tried here.
+
 ## 2026-12-22: M3, the panel
 
 The window:

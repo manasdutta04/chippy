@@ -39,18 +39,22 @@ Sections 5 and 6 of the brief. "Mac" means the test runs on GitHub's Mac, with a
 
 And for the panel, from section 3:
 
-| Rule                                                        | Tested in                                                         |
-| ----------------------------------------------------------- | ----------------------------------------------------------------- |
-| Fits on screen for every taskbar position, scale and layout | `src-tauri/src/place.rs`                                          |
-| Every key, and the selection staying with its clip          | `src/panel/keys.test.ts`, `src/panel/Panel.test.tsx`              |
-| Text, link, code, colour and likely secret                  | `chippy-core/src/look.rs`                                         |
-| A secret is on screen only while Space is held              | `src/panel/Panel.test.tsx`, and `panel.rs` for what is sent       |
-| Choosing a clip counts as copying it                        | `chippy-clipboard` on both systems, `chippy-sync`                 |
-| Removing a clip, and undoing that                           | `chippy-core/tests/rules.rs`, `chippy-net/tests/sync.rs`          |
-| Colours for laptops                                         | `src-tauri/src/flavours.rs`                                       |
-| AA contrast                                                 | `src/styles/tokens.test.ts`                                       |
-| Each window can call only its own commands                  | `src/window-permissions.test.ts`                                  |
-| The window opens, closes and reports its height             | `src/panel/PanelWindow.test.tsx`, `src/core/panel-bridge.test.ts` |
+| Rule                                                        | Tested in                                                                  |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Fits on screen for every taskbar position, scale and layout | `src-tauri/src/place.rs`                                                   |
+| Every key, and the selection staying with its clip          | `src/panel/keys.test.ts`, `src/panel/Panel.test.tsx`                       |
+| Text, link, code, colour and likely secret                  | `chippy-core/src/look.rs`                                                  |
+| A secret is on screen only while Space is held              | `src/panel/Panel.test.tsx`, and `panel.rs` for what is sent                |
+| Choosing a clip counts as copying it                        | `chippy-clipboard` on both systems, `chippy-sync`                          |
+| Removing a clip, and undoing that                           | `chippy-core/tests/rules.rs`, `chippy-net/tests/sync.rs`                   |
+| Colours for laptops                                         | `src-tauri/src/flavours.rs`                                                |
+| AA contrast                                                 | `src/styles/tokens.test.ts`                                                |
+| Each window can call only its own commands                  | `src/window-permissions.test.ts`                                           |
+| The window opens, closes and reports its height             | `src/panel/PanelWindow.test.tsx`, `src/core/panel-bridge.test.ts`          |
+| What each window is sent has the shape its screens read     | `src-tauri/shapes/`, used by the Rust tests and `src/core/shapes.test.tsx` |
+| Names, nicknames, clearing the list                         | `chippy-net/tests/sync.rs`, `chippy-core/tests/rules.rs`                   |
+| Which keys may be a shortcut, and the saved settings        | `src-tauri/src/shortcut.rs`, `src-tauri/src/prefs.rs`                      |
+| Settings and pairing help on screen                         | `src/settings/Settings.test.tsx`, `src/pairing/PairingWindow.test.tsx`     |
 
 Without a test of its own:
 
@@ -106,6 +110,15 @@ M3, with a debug build of the app at 125% scaling, in the dark theme, on one dis
 - Memory of that build with the panel ready and hidden: about 190 MB in use in 7 processes, 175 MB of it private. **The goal is 120 MB**, and before there was a panel it was 40 MB. The rest described in `DECISIONS.md` roughly halves what a debug build keeps in use, from 423 MB to 206 MB
 - Not tried: "Enter" straight after the shortcut and a held Shift key. Those tests take the keyboard, and one of them collided with the laptop being used
 
+M4, with a test build at 125% scaling and the demo laptop. Everything here was done through the pages of the app's own windows, without real key presses:
+
+- With no laptop ever paired, "Add a laptop" opened by itself with a code
+- After pairing, the window named both colours and the shortcut
+- Settings: a new name for this laptop reached the demo laptop at once. A name given to the demo laptop showed in the panel and stayed here. Another colour showed in the panel. Light and dark changed both windows. Another shortcut was taken and shown, then the usual one again
+- "Add an app" offered the apps that were open, by the names they give themselves. A copy from the chosen one was neither recorded nor sent, and after removing it again the next copy was
+- "Clear" emptied the panel. Start at login went on and off, and the registry agreed. "Remove" unpaired the demo laptop and cut it off. Esc closed the window
+- The tray menu has "Settings" and no longer "Unpair"
+
 On GitHub's Apple silicon Mac: the tests for the sync rules, networking, clipboard and Keychain pass. The app itself is not opened there, and the Intel build is only compiled.
 
 UI with a mock core, in Chromium on Windows: every gallery state in light or dark, 200% text, keyboard control, and the arrival animation's timing.
@@ -129,6 +142,18 @@ With one laptop, use the demo laptop as the other.
 - [ ] The same from its browser extension. Not every extension marks its copies, so this one may arrive. If it does, note which one
 - [ ] Copy something ordinary, open the tray menu, choose "Ignore copies from …", copy again: it must not arrive
 - [ ] "Pause sync", copy, "Resume sync": that copy must not arrive, and the next one must
+
+## M4 on two laptops
+
+The done-criterion is someone who has never seen Chippy pairing two laptops in under 60 seconds without help. That needs two laptops and a person, so it is not checked yet.
+
+- [ ] Install Chippy on a laptop that never had it. "Add a laptop" should open by itself
+- [ ] Do the same on the second laptop. Each should list the other within a few seconds
+- [ ] Hand both to someone else with no explanation, and time it
+- [ ] With one laptop on a phone hotspot: after 10 seconds the window should say what may be in the way, and an invitation should still work
+- [ ] After pairing, restart both laptops: Chippy should be running again
+- [ ] In settings on one laptop, rename it: the other should show the new name
+- [ ] Settings, Privacy, "Add an app", with a password manager open: its copies must not arrive
 
 ## M3 on Windows
 
@@ -158,12 +183,17 @@ With one laptop, pair the demo laptop first so that there are two colours.
 - High contrast themes and Narrator
 - **Not built:** following the text size setting in Windows' accessibility settings. The panel can show text at 200%, and nothing tells it to yet
 - **Not built:** noticing a firewall. The panel has the message, and nothing raises it yet
-- **Not built:** changing the shortcut, which comes with the settings window
+- "Open firewall settings" in the window for adding a laptop. The command comes from Microsoft's documentation and was not run, because it opens a window of the system
+- Whether Windows asks about the firewall on a fresh laptop, and what happens after "Cancel"
+- A new shortcut with real key presses. The test only checked that Windows accepted it
 
 ## Needs testing on macOS
 
 - The app. It has never been opened on a Mac
 - The panel: where it opens, whether it closes on a click outside, and Control+Option+V
+- Start at login, which on a Mac makes a launch agent
+- "Add an app", which on a Mac lists the apps in the Dock
+- The button that opens Privacy & Security, and the page it lands on
 - **Not built:** pasting into the app in use, and a panel that leaves that app in front. On a Mac the panel copies and says "Copied. Press Cmd+V to paste."
 - Which app a copy came from: password manager apps, and helpers in the menu bar
 - Choosing something in the menu bar menu while a laptop connects or disconnects
