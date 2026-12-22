@@ -22,14 +22,14 @@ Pages in development: `/` is the panel, `/settings.html` is the settings window 
 
 ## Where things are
 
-The tray app syncs text, pairs with a code, and can pause or ignore apps from its menu (M2). Its only window is "Add a laptop", which uses `PairingCore` in `src/core/types.ts`. The panel and settings are finished but not connected: they run against a mock of the full `Core`.
+The tray app syncs text, pairs with a code, and has the panel (M3). The panel uses `PanelCore` in `src/core/types.ts` and pastes into the app in use, on Windows only. "Add a laptop" is a window of its own and uses `PairingCore`. The tray menu still has what the panel lacks: unpairing and ignoring an app. Settings are finished but not connected: they run against a mock of the full `Core`.
 
 ```
-crates/chippy-core/       which clip wins, history, echoes, ignored apps; no OS or network code
+crates/chippy-core/       which clip wins, history, echoes, ignored apps, what a clip looks like; no OS or network code
 crates/chippy-clipboard/  watches and writes the clipboard on macOS and Windows
 crates/chippy-net/        connections, wire format, pairing
 crates/chippy-sync/       joins clipboard and network
-src-tauri/                tray app
+src-tauri/                tray app: panel window, where it goes, pasting, flavours, shortcut
 
 src/core/      contract with the core, formatting, clock, theme
 src/panel/     the panel: chips, notices, keyboard, full text
@@ -52,7 +52,9 @@ src/dev/       mock core, scenarios and gallery; never shipped
 - Colours come from `src/styles/tokens.css`. A test fails if a component has a raw colour or a pair misses AA contrast.
 - Flavours only ever mark which laptop something belongs to, always next to its name.
 - A window can only call commands listed in `src-tauri/build.rs` and allowed in `src-tauri/capabilities/`.
-- `PairingState` in TypeScript and `View` in `src-tauri/src/pairing.rs` must match. So must the code alphabet in `pairing-code.ts` and `code.rs`.
+- `PairingState` in TypeScript and `View` in `src-tauri/src/pairing.rs` must match. So must `PanelState` and `View` in `panel.rs`, and the code alphabet in `pairing-code.ts` and `code.rs`.
+- The panel's window is hidden, never closed, and its page is kept up to date while hidden. Nothing may hold the panel's lock while it calls into a window.
+- A test that needs the keyboard or the front of the screen must not run while someone uses the laptop. Send key events to the page instead.
 - New visual states get a scenario in `src/dev/scenarios.ts` and an entry in the gallery.
 - UI text is plain, short, sentence case. Never "peer", "node" or "relay".
 

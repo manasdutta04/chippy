@@ -19,6 +19,7 @@ Sections 5 and 6 of the brief. "Mac" means the test runs on GitHub's Mac, with a
 | Rule                                                    | Tested in                                                                     |
 | ------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Retry while another app has the clipboard               | `chippy-clipboard/tests/windows.rs`                                           |
+| A copy made in two steps is left to finish              | The same                                                                      |
 | Content marked as private                               | The same, each marker on its own. Mac: `macos.rs`                             |
 | Ignored apps, password managers from the start          | The same two, and `chippy-core/src/rules.rs`                                  |
 | Pause: nothing recorded, sent or received, or sent late | The same two, `chippy-net/tests/sync.rs` and `chippy-sync/tests/windows.rs`   |
@@ -35,6 +36,21 @@ Sections 5 and 6 of the brief. "Mac" means the test runs on GitHub's Mac, with a
 | Nothing private in the log                              | `chippy-net/tests/log.rs`                                                     |
 | Hostile messages                                        | `chippy-net/src/wire.rs` with random and damaged messages, `tests/sync.rs`    |
 | Clips drawn as text, strict policy, few permissions     | `src/panel/Panel.test.tsx`, `src/window-permissions.test.ts`, and a lint rule |
+
+And for the panel, from section 3:
+
+| Rule                                                        | Tested in                                                         |
+| ----------------------------------------------------------- | ----------------------------------------------------------------- |
+| Fits on screen for every taskbar position, scale and layout | `src-tauri/src/place.rs`                                          |
+| Every key, and the selection staying with its clip          | `src/panel/keys.test.ts`, `src/panel/Panel.test.tsx`              |
+| Text, link, code, colour and likely secret                  | `chippy-core/src/look.rs`                                         |
+| A secret is on screen only while Space is held              | `src/panel/Panel.test.tsx`, and `panel.rs` for what is sent       |
+| Choosing a clip counts as copying it                        | `chippy-clipboard` on both systems, `chippy-sync`                 |
+| Removing a clip, and undoing that                           | `chippy-core/tests/rules.rs`, `chippy-net/tests/sync.rs`          |
+| Colours for laptops                                         | `src-tauri/src/flavours.rs`                                       |
+| AA contrast                                                 | `src/styles/tokens.test.ts`                                       |
+| Each window can call only its own commands                  | `src/window-permissions.test.ts`                                  |
+| The window opens, closes and reports its height             | `src/panel/PanelWindow.test.tsx`, `src/core/panel-bridge.test.ts` |
 
 Without a test of its own:
 
@@ -77,6 +93,18 @@ M2, with the installed app and a stand-in laptop:
 - "Pause sync" and "Unpair" clicked in a menu that was open while something changed. Before the fix that click was lost
 - Six million random or damaged messages through the parser
 
+M3, with a debug build of the app at 125% scaling, in the dark theme, on one display with the taskbar at the bottom:
+
+- The panel opens from the icon, 12 px above the taskbar, 360 px wide and as tall as what it shows
+- Ctrl+Alt+V opens it centred, 142 px down, with the newest clip selected and the keyboard in it. Showing it took 15 to 46 ms, and the first frame came 3 to 7 ms later. After 25 seconds of rest the same
+- Ctrl+Alt+V again, or Esc, closes it and gives the keyboard back to the app that had it. It survives Alt+F4
+- Real key presses: 2 pasted the second clip into another window, exactly, and so did Down and Enter. The pasted clip became the newest, with no duplicate
+- Six copies, one of each kind and one in Hindi, were drawn as text, likely secret, colour, code and link. The made-up token was not in the page until Space was held
+- C, Delete, Ctrl+Z, Space and P, sent to the hidden panel as key events instead of pressed, so as not to disturb the person using the laptop
+- With the demo laptop: pairing, the two colours in the window, its copy in the panel 37 ms later with its name and colour, a chosen clip becoming the newest on both, "connecting" and then "offline" after 10 s, a clip removed while it was offline, and pause
+- With the panel ready and hidden: 206 MB in use in 7 processes, and 170 MB private. Without the rest described in `DECISIONS.md` it was 423 MB in use. The goal is 120 MB. Before there was a panel it was 40 MB
+- Not tried: "Enter" straight after the shortcut and a held Shift key. Those tests take the keyboard, and one of them collided with the laptop being used
+
 On GitHub's Apple silicon Mac: the tests for the sync rules, networking, clipboard and Keychain pass. The app itself is not opened there, and the Intel build is only compiled.
 
 UI with a mock core, in Chromium on Windows: every gallery state in light or dark, 200% text, keyboard control, and the arrival animation's timing.
@@ -101,19 +129,41 @@ With one laptop, use the demo laptop as the other.
 - [ ] Copy something ordinary, open the tray menu, choose "Ignore copies from …", copy again: it must not arrive
 - [ ] "Pause sync", copy, "Resume sync": that copy must not arrive, and the next one must
 
+## M3 on Windows
+
+With one laptop, pair the demo laptop first so that there are two colours.
+
+- [ ] Press Ctrl+Alt+V in a few apps: a browser, a text editor, a terminal, a chat app. Press Enter, or 1 to 6. The clip must land where the cursor was
+- [ ] The same from an app that runs as administrator: Chippy should say "Copied. Press Ctrl+V to paste."
+- [ ] Click the icon, also when it is among the hidden icons. Click it again to close
+- [ ] Up, Down, C, Space held, Delete and then Ctrl+Z, P, Esc
+- [ ] Copy on the demo laptop while the panel is open: the chip should slide in. With the panel closed: the icon is filled in for a moment
+- [ ] Display scaling at 100%, 150% and 200%, in Settings, System, Display
+- [ ] Light and dark, in Settings, Personalization, Colors
+- [ ] A day without the mouse
+
 ## Needs testing on Windows
 
 - The tray icon and menu by hand. The test above sent them messages instead of clicking
 - Installing while Chippy is running, and uninstalling
 - "Add a laptop" in the light theme, and at display scaling other than 125%
 - Real sleep, Wi-Fi changes and the firewall question
-- The panel in a real window: position, focus, Mica or Acrylic behind it, 100%, 150% and 200% display scaling
-- High contrast themes, Narrator, and the system text size setting
-- `Ctrl+Alt+V` on layouts where that is AltGr
+- The panel at 100%, 150% and 200% display scaling, in the light theme, and with the taskbar anywhere but the bottom. The arithmetic for all of these is tested, the look is not
+- A second display, also one with another scale
+- The panel over a full-screen app
+- Pasting into an app that runs as administrator
+- The arrival animation and the icon's pulse, which have only been seen in the browser and in the code
+- A keyboard layout where Ctrl+Alt+V types a character. Chippy should then leave the shortcut alone and say so
+- High contrast themes and Narrator
+- **Not built:** following the text size setting in Windows' accessibility settings. The panel can show text at 200%, and nothing tells it to yet
+- **Not built:** noticing a firewall. The panel has the message, and nothing raises it yet
+- **Not built:** changing the shortcut, which comes with the settings window
 
 ## Needs testing on macOS
 
 - The app. It has never been opened on a Mac
+- The panel: where it opens, whether it closes on a click outside, and Control+Option+V
+- **Not built:** pasting into the app in use, and a panel that leaves that app in front. On a Mac the panel copies and says "Copied. Press Cmd+V to paste."
 - Which app a copy came from: password manager apps, and helpers in the menu bar
 - Choosing something in the menu bar menu while a laptop connects or disconnects
 - "Add a laptop": the window, its focus, and finding laptops nearby

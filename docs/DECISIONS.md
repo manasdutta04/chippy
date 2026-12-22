@@ -2,6 +2,54 @@
 
 Newest first. Each entry says what was chosen and why.
 
+## 2026-12-22: M3, the panel
+
+The window:
+
+- **The panel's window is made when Chippy starts and kept hidden.** Making one takes half a second, and the brief asks for 100 ms. While hidden the page is already drawn and kept up to date, so opening is only moving and showing a window. The cost is memory, see `TESTING.md`. Closing the window instead would give back about 100 MB and make every opening slow. The brief puts speed first.
+- **A hidden panel tells Windows it may take its memory back**, and asks for it again before it shows. That halves what Windows keeps in use and does not make opening slower.
+- **A click on the icon opens the panel. The menu is on the other mouse button**, as with most tray icons. The menu keeps what the panel does not have yet: unpairing, and ignoring an app.
+- **The page says how tall the panel is, and the app sizes the window.** The app says how tall it may be, because a small display at a high scale cannot hold 460 px.
+- **From the icon it grows away from the taskbar, from the shortcut it grows downwards**, so the edge nearest to where the eye was does not move.
+- **A click on the icon while the panel is open closes it.** Windows takes the keyboard away on the way to the icon, which closes the panel first, so that click is not allowed to open it again.
+- **Starting Chippy again opens the panel.** Before, it opened "Add a laptop" or a message.
+- **The panel is solid, without the system's material behind it.** The brief asks for the material where there is one. It was tried on Windows 11: with a tenth of it showing through, the panel came out lighter than its own selected row, and how Windows mixes the two could not be worked out well enough to promise readable text over any wallpaper. Doing it properly means drawing the selected and hovered rows as tints instead of fixed colours, and measuring over light and dark wallpapers in both themes. On a Mac it also needs a private API.
+- **Code is set in Consolas on Windows.** Cascadia Mono came first before, and looked bold next to the other rows in the dark theme.
+
+Pasting:
+
+- **Chippy notes which app is in front**, to know where to paste after a click on its icon. It keeps one window handle, in memory. The taskbar and what opens from it do not count as an app. From the desktop there is nothing to paste into.
+- **If it cannot paste, it copies and says which keys to press.** That covers apps that run as administrator, a missing app to go back to, and keys held down for more than a second and a half.
+- **Choosing a clip counts as copying it here.** It becomes the newest clip on every laptop, and its colour becomes this laptop's. The same happens when the same text is copied again in any app.
+- **On a Mac the panel only copies.** It opens as an ordinary window. The brief asks for a window that leaves the other app in front, and for pressing Cmd+V with the Accessibility permission. Both need code that cannot be tried without a Mac, and a mistake there would stop Chippy from starting. This is not built, and is listed in `TESTING.md`.
+
+The list:
+
+- **The same text copied again is the same row.** It moves to the top and keeps the selection, with no flash of a row leaving and another arriving.
+- **Removing a clip takes it out of this laptop's list.** It also stops it from going to a laptop that has not received it yet. It stays on the clipboard, and on a laptop that already has it. Undo works for 10 seconds. After that the text is forgotten.
+- **Unpairing a laptop removes its clips from the list.** Nothing would say any more whose they were.
+- **What kind of thing a clip is, is a guess** made from its first 4,000 characters, in `chippy-core`. A wrong guess changes how a row looks and nothing else. Likely secrets are: the way well-known keys and tokens begin, a private key, a line such as `password=…`, a link with a password in it, and one word that looks generated. A hash, a file name or an email address is not hidden.
+- **A copy that is too large has no row.** Chippy never reads it, so there is nothing to show but the message.
+- **"Connecting" lasts 10 seconds**, then the panel says the laptop is offline.
+
+Flavours:
+
+- **Each laptop chooses the colours itself, and two laptops still agree.** When a laptop pairs for the first time, the one with the lower ID is Sea Salt and the other Paprika, on both screens. Further laptops get the next free colour. Nothing is sent, so with three or more laptops they can disagree. M4 lets people change a flavour, and can send it then.
+- **The icon is filled in for 0.6 seconds when a clip arrives.** A colour there would be a flavour without its laptop's name next to it.
+
+The shortcut:
+
+- **`tauri-plugin-global-shortcut`** is Tauri's own plugin, and the only new dependency. It registers the keys on both systems. Windows needs one call for that, and macOS an old API that cannot be tried here.
+- **Chippy does not take Ctrl+Alt+V if that types a character.** On many layouts the right Alt key means Ctrl+Alt. Chippy asks every installed layout first. If one of them has a character there, or another app has the keys, the panel says so.
+- **The shortcut cannot be changed yet.** That is in the settings window, which is M4.
+
+Also:
+
+- **Adding a laptop keeps its own window for now.** The panel closes when it loses the keyboard, which is wrong for copying an invitation from another app. M4 decides where it goes. The window now shows the two colours.
+- **`webview2-com` and `windows-core` are named as dependencies.** Tauri already brings both. Chippy needs them to tell the web view to rest.
+- **Digits also work without a physical key code.** Remote desktops and on-screen keyboards do not always send one.
+- **A new copy is left alone for 50 ms before Chippy reads it, on Windows.** Many programs, among them everything written in .NET, copy in two steps. Chippy used to read between the two, and the program then said that copying had failed. The test script for this milestone lost a clipboard that way. macOS only looks every 250 ms.
+
 ## 2026-12-22: M2
 
 - **Ignored apps are checked before the text is read**, so what is ignored never enters Chippy's memory.

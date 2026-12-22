@@ -57,6 +57,15 @@ Text over 1 MB is not sent either. Any copy counts as the newest one, so an olde
 
 Pausing always works.
 
+## The list of recent clips
+
+Each laptop keeps its own list of the last 6 clips, in memory. Nothing in the protocol is about the list: it is made from the clips that were copied here and the clips that arrived.
+
+- **Choosing a clip from the list** copies it on that laptop. It is sent as a new clip, like any other copy.
+- **Removing a clip** takes it out of that laptop's list. If it was still waiting for a laptop that was offline, it is not sent to that laptop any more. A laptop that already has it keeps it, and it stays on the clipboard. There is no message that asks another laptop to forget a clip.
+- **Unpairing a laptop** removes its clips from the list.
+- **What the panel is given** is one line of each clip, and for a clip that looks like a password or key nothing at all. It asks for the full text of one clip while the user holds Space, and drops it afterwards.
+
 ## Pairing with a code
 
 For laptops on the same network. One laptop shows 7 characters from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, at least one of them a letter and one a digit. That is about 24 billion codes. The code is typed on the other laptop and is never sent.
