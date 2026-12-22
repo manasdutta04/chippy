@@ -4,7 +4,7 @@ use std::{
     io, ptr,
     sync::mpsc::{self, Receiver},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use chippy_core::{LocalChange, MAX_TEXT_BYTES, Rules};
@@ -23,8 +23,9 @@ use windows_sys::{
         },
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-            GetMessageW, HWND_MESSAGE, MSG, PEEK_MESSAGE_REMOVE_TYPE, PM_NOREMOVE, PM_REMOVE,
-            PeekMessageW, PostMessageW, RegisterClassW, WM_APP, WM_CLIPBOARDUPDATE, WNDCLASSW,
+            GetMessageW, HWND_MESSAGE, KillTimer, MSG, PEEK_MESSAGE_REMOVE_TYPE, PM_NOREMOVE,
+            PM_REMOVE, PeekMessageW, PostMessageW, RegisterClassW, SetTimer, WM_APP,
+            WM_CLIPBOARDUPDATE, WM_TIMER, WNDCLASSW,
         },
     },
     w,
@@ -37,6 +38,15 @@ use crate::{
 
 const WM_COMMAND_WAITING: u32 = WM_APP;
 const WM_STOP: u32 = WM_APP + 1;
+
+/// How long a new copy is left alone, in milliseconds. Many programs, among them everything
+/// written in .NET, copy in two steps: a promise to deliver the text, then the text. A reader
+/// that comes in between waits for an answer that the program is too busy to give, and the
+/// program finds the clipboard locked and tells its user that copying failed.
+const SETTLE: u32 = 50;
+/// A program that keeps changing the clipboard cannot put the look off for longer than this.
+const LONGEST_SETTLE: Duration = Duration::from_millis(400);
+const LOOK_TIMER: usize = 1;
 
 /// Other apps hold the clipboard for a few milliseconds at a time.
 const OPEN_ATTEMPTS: u32 = 25;
@@ -84,6 +94,8 @@ struct Watcher {
     window: HWND,
     /// How many changes have been reported.
     reported: u64,
+    /// When Windows announced the first change that has not been looked at yet.
+    noticed: Option<Instant>,
     formats: PrivacyFormats,
     rules: Rules,
     names: Names,
@@ -131,6 +143,7 @@ impl Watcher {
             let watcher = Watcher {
                 window,
                 reported: 0,
+                noticed: None,
                 formats: PrivacyFormats {
                     exclude: RegisterClipboardFormatW(w!(
                         "ExcludeClipboardContentFromMonitorProcessing"
@@ -153,7 +166,8 @@ impl Watcher {
         // SAFETY: `message` is valid for writes, and the window belongs to this thread.
         while unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) } > 0 {
             match message.message {
-                WM_CLIPBOARDUPDATE => self.look(&mut on_event),
+                WM_CLIPBOARDUPDATE => self.notice(&mut on_event),
+                WM_TIMER if message.wParam == LOOK_TIMER => self.look_now(&mut on_event),
                 WM_COMMAND_WAITING => {
                     while let Ok(command) = commands.try_recv() {
                         self.handle(command, &mut on_event);
@@ -210,10 +224,40 @@ impl Watcher {
         }
     }
 
-    /// Deals with every change that Windows has announced so far.
+    /// Windows says the clipboard changed. The look follows once the copy has settled.
+    fn notice(&mut self, on_event: &mut OnEvent) {
+        // SAFETY: no preconditions.
+        if unsafe { GetClipboardOwner() } == self.window {
+            // Our own write. Nothing is waiting to be looked at because of it.
+            return;
+        }
+        let first = *self.noticed.get_or_insert_with(Instant::now);
+        if first.elapsed() >= LONGEST_SETTLE {
+            self.look_now(on_event);
+        } else {
+            // Starts the timer again if it is already running.
+            // SAFETY: the window belongs to this thread.
+            unsafe { SetTimer(self.window, LOOK_TIMER, SETTLE, None) };
+        }
+    }
+
+    fn look_now(&mut self, on_event: &mut OnEvent) {
+        // SAFETY: the window belongs to this thread. Stopping a timer that is not running
+        // fails without side effects.
+        unsafe { KillTimer(self.window, LOOK_TIMER) };
+        self.noticed = None;
+        self.look(on_event);
+    }
+
+    /// Deals with every change that Windows has announced so far, without waiting for it to
+    /// settle. What follows must know about it.
     fn catch_up(&mut self, on_event: &mut OnEvent) {
+        let mut is_waiting = self.noticed.is_some();
         while self.update_is_waiting(PM_REMOVE) {
-            self.look(on_event);
+            is_waiting = true;
+        }
+        if is_waiting {
+            self.look_now(on_event);
         }
     }
 
@@ -288,7 +332,8 @@ impl Watcher {
     /// Whether another app copied something that this thread has not looked at yet.
     fn change_is_waiting(&self) -> bool {
         // SAFETY: no preconditions.
-        unsafe { GetClipboardOwner() != self.window && self.update_is_waiting(PM_NOREMOVE) }
+        self.noticed.is_some()
+            || unsafe { GetClipboardOwner() != self.window && self.update_is_waiting(PM_NOREMOVE) }
     }
 
     /// Whether Windows has announced a change that has not been dealt with, and with

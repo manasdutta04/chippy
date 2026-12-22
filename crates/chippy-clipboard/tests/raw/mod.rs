@@ -2,13 +2,19 @@
 
 use std::{ptr, thread, time::Duration};
 
-use windows_sys::Win32::System::{
-    DataExchange::{
-        CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
-        SetClipboardData,
+use windows_sys::{
+    Win32::{
+        System::{
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard,
+                RegisterClipboardFormatW, SetClipboardData,
+            },
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+            Ole::CF_UNICODETEXT,
+        },
+        UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE},
     },
-    Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
-    Ole::CF_UNICODETEXT,
+    w,
 };
 
 /// Copies `text` together with other formats.
@@ -26,6 +32,58 @@ pub fn copy_and_hold(text: &str, time: Duration) {
     open();
     thread::sleep(time);
     close();
+}
+
+/// Copies `text` the way programs built on OLE do, which includes everything written in .NET:
+/// first a promise to deliver the text, and a moment later the text itself, without answering
+/// anyone in between. Returns whether the second step got hold of the clipboard.
+pub fn copy_in_two_steps(text: &str) -> bool {
+    // A promise needs a window that can be asked to keep it.
+    // SAFETY: plain window creation with static, null-terminated names. `STATIC` is a class
+    // that every Windows has.
+    let window = unsafe {
+        CreateWindowExW(
+            0,
+            w!("STATIC"),
+            ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null(),
+        )
+    };
+    assert!(!window.is_null());
+    let try_open = || {
+        // SAFETY: the window belongs to this thread.
+        (0..30).any(|attempt| {
+            thread::sleep(Duration::from_millis(if attempt == 0 { 0 } else { 10 }));
+            unsafe { OpenClipboard(window) != 0 }
+        })
+    };
+    assert!(try_open(), "the clipboard stayed locked");
+    // SAFETY: the clipboard is open. No data means "ask me when someone wants it".
+    unsafe {
+        assert_ne!(EmptyClipboard(), 0);
+        SetClipboardData(u32::from(CF_UNICODETEXT), ptr::null_mut());
+    }
+    close();
+    thread::sleep(Duration::from_millis(2));
+    let is_mine = try_open();
+    if is_mine {
+        let units = text.encode_utf16().chain([0]);
+        let bytes: Vec<u8> = units.flat_map(u16::to_le_bytes).collect();
+        set(u32::from(CF_UNICODETEXT), &bytes);
+        close();
+    }
+    // Whoever was waiting for the promise gets its answer now: there is nobody to ask.
+    // SAFETY: the window belongs to this thread and is not used again.
+    unsafe { DestroyWindow(window) };
+    is_mine
 }
 
 /// What is there in one format.

@@ -101,6 +101,7 @@ fn windows_clipboard() {
     copies_count_under_the_rules_they_were_made_under(&chippy, &other);
     choosing_a_clip_counts_as_copying_it(&chippy, &other);
     a_locked_clipboard_is_tried_again(&chippy);
+    a_copy_in_two_steps_is_left_to_finish(&chippy);
     nothing_is_missed_when_copies_follow_quickly(&chippy, &other);
 }
 
@@ -265,9 +266,22 @@ fn a_locked_clipboard_is_tried_again(chippy: &Laptop) {
     holder.join().unwrap();
 }
 
+/// Chippy used to read the moment the clipboard changed. Programs written in .NET then said
+/// "Requested Clipboard operation did not succeed", and what they copied was lost.
+fn a_copy_in_two_steps_is_left_to_finish(chippy: &Laptop) {
+    for number in 0..20 {
+        let value = format!("in two steps {number}");
+        let copying = value.clone();
+        let app = thread::spawn(move || raw::copy_in_two_steps(&copying));
+        assert!(app.join().unwrap(), "the app could not finish its copy");
+        assert_eq!(chippy.next(), text(&value));
+    }
+}
+
 fn nothing_is_missed_when_copies_follow_quickly(chippy: &Laptop, other: &Laptop) {
     while other.next() != Seen::Nothing {}
-    for number in 0..1000 {
+    // Each one is given a moment to settle, so this takes a while.
+    for number in 0..200 {
         let value = format!("copy {number}");
         other.copy(&value);
         assert_eq!(chippy.next(), text(&value));
