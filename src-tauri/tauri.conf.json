@@ -3,9 +3,18 @@
   "productName": "Chippy",
   "version": "0.1.0",
   "identifier": "io.github.manasdutta04.chippy",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../dist"
+  },
   "app": {
     "windows": [],
-    "security": { "csp": "default-src 'none'" }
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'",
+      "capabilities": ["pairing"]
+    }
   },
   "bundle": {
     "active": true,

@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pairing",
+  "description": "What the window for adding a laptop may do. Nothing from Tauri itself.",
+  "windows": ["pairing"],
+  "permissions": [
+    "allow-watch-pairing",
+    "allow-start-pairing",
+    "allow-close-pairing",
+    "allow-join-nearby",
+    "allow-copy-invitation",
+    "allow-accept-invitation"
+  ]
+}

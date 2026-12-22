@@ -13,6 +13,7 @@ tauri-build.workspace = true
 chippy-net.workspace = true
 chippy-sync.workspace = true
 keyring.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tauri = { workspace = true, features = ["image-png", "tray-icon"] }
 tauri-plugin-dialog.workspace = true

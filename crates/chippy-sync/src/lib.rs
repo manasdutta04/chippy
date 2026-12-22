@@ -6,7 +6,7 @@ use std::{sync::Arc, thread, time::Duration};
 
 use chippy_clipboard::{Clipboard, Event, Sharing};
 use chippy_core::Body;
-use chippy_net::{Config, EndpointId, Node, NodeEvent, PairError, Peer, PeerStatus, Ticket};
+use chippy_net::{Code, Config, EndpointId, Node, NodeEvent, PairError, Peer, PeerStatus, Ticket};
 
 /// The clipboard already retries for a quarter of a second each time.
 const WRITE_ATTEMPTS: u32 = 4;
@@ -28,6 +28,12 @@ pub enum Error {
 pub enum Status {
     /// The paired laptops, or how they are reached, changed.
     Peers(Vec<PeerStatus>),
+    /// The laptops on this network that are showing a pairing code.
+    Nearby(Vec<Peer>),
+    /// Pairing finished, whichever laptop started it.
+    Paired(Peer),
+    /// The code this laptop was showing was typed wrong too often.
+    CodeLocked,
     /// The system started or stopped refusing clipboard access.
     ClipboardBlocked(bool),
 }
@@ -63,6 +69,9 @@ impl Sync {
                     match event {
                         NodeEvent::Write { body, after } => write(&writer, &body, after),
                         NodeEvent::Peers(peers) => on_status(Status::Peers(peers)),
+                        NodeEvent::Nearby(peers) => on_status(Status::Nearby(peers)),
+                        NodeEvent::Paired(peer) => on_status(Status::Paired(peer)),
+                        NodeEvent::CodeLocked => on_status(Status::CodeLocked),
                     }
                 }
             })
@@ -77,11 +86,23 @@ impl Sync {
         Ok(())
     }
 
-    /// Pairs using the ticket on the clipboard.
-    pub async fn pair_with_copied_ticket(&self) -> Result<Peer, Error> {
-        let text = self.clipboard.read()?.ok_or(PairError::NotATicket)?;
-        let ticket: Ticket = text.parse()?;
+    pub async fn join_with_ticket(&self, ticket: &str) -> Result<Peer, Error> {
+        let ticket: Ticket = ticket.parse()?;
         Ok(self.node.join(&ticket).await?)
+    }
+
+    /// Makes a code that pairs one laptop on this network. Any earlier code stops working.
+    pub fn show_code(&self) -> Code {
+        self.node.show_code()
+    }
+
+    /// Makes the code stop working.
+    pub fn hide_code(&self) {
+        self.node.hide_code();
+    }
+
+    pub async fn join_with_code(&self, id: EndpointId, code: &Code) -> Result<Peer, PairError> {
+        self.node.join_with_code(id, code).await
     }
 
     pub fn remove(&self, id: EndpointId) {

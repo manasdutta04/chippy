@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use chippy_core::{Body, LocalChange};
 use chippy_net::{
-    Config, MemoryLookup, Network, Node, NodeEvent, PairError, Peer, PeerStatus, Reach, SecretKey,
-    Ticket,
+    Code, Config, MemoryLookup, Network, Node, NodeEvent, PairError, Peer, PeerStatus, Reach,
+    SecretKey, Ticket,
 };
 use iroh::{Endpoint, endpoint::presets};
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
@@ -14,11 +14,16 @@ use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
 const PATIENCE: Duration = Duration::from_secs(20);
 const SYNC: &[u8] = b"chippy/sync/1";
 
+const PAIR: &[u8] = b"chippy/pair/1";
+
 struct Laptop {
     node: Node,
     events: UnboundedReceiver<NodeEvent>,
     peers: Vec<PeerStatus>,
     changes: u64,
+    /// Laptops this one was told it paired with.
+    paired: Vec<Peer>,
+    locked: bool,
 }
 
 impl Laptop {
@@ -37,7 +42,24 @@ impl Laptop {
             events,
             peers: Vec::new(),
             changes: 0,
+            paired: Vec::new(),
+            locked: false,
         }
+    }
+
+    /// Notes everything that is not a clip.
+    fn note(&mut self, event: NodeEvent) -> Option<(String, u64)> {
+        match event {
+            NodeEvent::Write {
+                body: Body::Text(text),
+                after,
+            } => return Some((text.to_string(), after)),
+            NodeEvent::Peers(peers) => self.peers = peers,
+            NodeEvent::Paired(peer) => self.paired.push(peer),
+            NodeEvent::CodeLocked => self.locked = true,
+            NodeEvent::Nearby(_) => {}
+        }
+        None
     }
 
     fn peer(&self, name: &str) -> Peer {
@@ -57,12 +79,9 @@ impl Laptop {
     async fn written(&mut self) -> (String, u64) {
         let next = async {
             loop {
-                match self.events.recv().await.expect("the node stopped") {
-                    NodeEvent::Write {
-                        body: Body::Text(text),
-                        after,
-                    } => return (text.to_string(), after),
-                    NodeEvent::Peers(peers) => self.peers = peers,
+                let event = self.events.recv().await.expect("the node stopped");
+                if let Some(written) = self.note(event) {
+                    return written;
                 }
             }
         };
@@ -77,12 +96,14 @@ impl Laptop {
     }
 
     async fn until(&mut self, ready: impl Fn(&[PeerStatus]) -> bool) {
+        self.until_told(|laptop| ready(&laptop.peers)).await;
+    }
+
+    async fn until_told(&mut self, ready: impl Fn(&Self) -> bool) {
         let wait = async {
-            while !ready(&self.peers) {
-                match self.events.recv().await.expect("the node stopped") {
-                    NodeEvent::Peers(peers) => self.peers = peers,
-                    NodeEvent::Write { .. } => panic!("something was written"),
-                }
+            while !ready(self) {
+                let event = self.events.recv().await.expect("the node stopped");
+                assert!(self.note(event).is_none(), "something was written");
             }
         };
         timeout(PATIENCE, wait)
@@ -201,6 +222,181 @@ async fn a_removed_laptop_is_cut_off() {
     b.copy("not for you either");
     a.nothing_written().await;
     b.nothing_written().await;
+}
+
+async fn strangers<const N: usize>() -> (MemoryLookup, [Laptop; N]) {
+    let table = MemoryLookup::new();
+    let mut laptops = Vec::new();
+    for number in 0..N {
+        let name = format!("laptop {number}");
+        laptops.push(Laptop::start(&table, &SecretKey::generate(), &name, vec![]).await);
+    }
+    (table, laptops.try_into().unwrap_or_else(|_| panic!()))
+}
+
+fn wrong(code: &Code) -> Code {
+    ["AAAA222", "BBBB333"]
+        .into_iter()
+        .map(|text| text.parse().unwrap())
+        .find(|other| other != code)
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_pairs_two_laptops_once_and_both_are_told() {
+    let (_, [mut a, mut b, c]) = strangers().await;
+    let ticket = a.node.offer().await.unwrap();
+    let code = a.node.show_code();
+    let peer = b.node.join_with_code(a.node.id(), &code).await.unwrap();
+    assert_eq!(peer, a.peer("laptop 0"));
+    a.connected().await;
+    b.connected().await;
+    a.until_told(|laptop| !laptop.paired.is_empty()).await;
+    b.until_told(|laptop| !laptop.paired.is_empty()).await;
+    assert_eq!(a.paired, [b.peer("laptop 1")]);
+    assert_eq!(b.paired, [a.peer("laptop 0")]);
+    a.copy("over the new connection");
+    assert_eq!(b.written().await.0, "over the new connection");
+
+    // Neither the code nor a ticket from before works any more.
+    let again = c.node.join_with_code(a.node.id(), &code).await;
+    assert!(matches!(again, Err(PairError::Refused)));
+    let again = c.node.join(&ticket).await;
+    assert!(matches!(again, Err(PairError::Refused)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_stops_working_when_hidden_or_replaced() {
+    let (_, [a, b]) = strangers().await;
+    let join = async |code: &Code| b.node.join_with_code(a.node.id(), code).await;
+    let never_shown = "K7M4QXP".parse().unwrap();
+    assert!(matches!(join(&never_shown).await, Err(PairError::Refused)));
+    let hidden = a.node.show_code();
+    a.node.hide_code();
+    assert!(matches!(join(&hidden).await, Err(PairError::Refused)));
+    let replaced = a.node.show_code();
+    let code = a.node.show_code();
+    assert!(matches!(join(&replaced).await, Err(PairError::WrongCode)));
+    join(&code).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn three_wrong_tries_end_a_code() {
+    let (_, [mut a, b, c]) = strangers().await;
+    let code = a.node.show_code();
+    let wrong = wrong(&code);
+    let a_id = a.node.id();
+    // It makes no difference which laptop the tries come from.
+    let first = b.node.join_with_code(a_id, &wrong).await;
+    assert!(matches!(first, Err(PairError::WrongCode)));
+    let second = c.node.join_with_code(a_id, &wrong).await;
+    assert!(matches!(second, Err(PairError::WrongCode)));
+    assert!(!a.locked);
+    let third = b.node.join_with_code(a_id, &wrong).await;
+    assert!(matches!(third, Err(PairError::Locked)));
+    a.until_told(|laptop| laptop.locked).await;
+    let right = b.node.join_with_code(a_id, &code).await;
+    assert!(matches!(right, Err(PairError::Refused)));
+    assert!(a.paired.is_empty() && a.peers.is_empty());
+
+    // A new code starts again.
+    let code = a.node.show_code();
+    b.node.join_with_code(a_id, &code).await.unwrap();
+}
+
+/// Opening many connections before the first answer must not buy more tries.
+#[tokio::test(flavor = "multi_thread")]
+async fn tries_at_the_same_moment_all_count() {
+    let (_, [mut a, b]) = strangers().await;
+    let code = a.node.show_code();
+    let wrong = wrong(&code);
+    let tries: Vec<_> = (0..20)
+        .map(|_| {
+            let (node, id, wrong) = (b.node.clone(), a.node.id(), wrong.clone());
+            tokio::spawn(async move { node.join_with_code(id, &wrong).await })
+        })
+        .collect();
+    let mut counted = 0;
+    for attempt in tries {
+        match attempt.await.unwrap() {
+            Err(PairError::WrongCode | PairError::Locked) => counted += 1,
+            Err(PairError::Refused) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(counted, 3);
+    a.until_told(|laptop| laptop.locked).await;
+}
+
+/// A laptop can call itself anything, so someone may type their code into the wrong one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_laptop_that_does_not_know_the_code_is_not_added() {
+    let table = MemoryLookup::new();
+    let key = SecretKey::generate();
+    let mut b = Laptop::start(&table, &SecretKey::generate(), "b", vec![]).await;
+    let impostor = Endpoint::builder(presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .secret_key(key.clone())
+        .alpns(vec![PAIR.to_vec()])
+        .bind()
+        .await
+        .unwrap();
+    table.set_endpoint_info(impostor.addr());
+    let accepting = tokio::spawn(async move {
+        let connection = impostor.accept().await.unwrap().await.unwrap();
+        let (mut send, mut receive) = connection.accept_bi().await.unwrap();
+        let mut half = [0; 38];
+        receive.read_exact(&mut half).await.unwrap();
+        // Any valid point will do: its own, marked as coming from the other side.
+        half[5] = 0x42;
+        send.write_all(&half).await.unwrap();
+        let mut confirm = [0; 5 + 32 + 1];
+        receive.read_exact(&mut confirm).await.unwrap();
+        // It says yes and repeats the proof it was sent.
+        send.write_all(&confirm).await.unwrap();
+        connection.closed().await;
+    });
+    let code = "K7M4QXP".parse().unwrap();
+    let joined = b.node.join_with_code(key.public(), &code).await;
+    assert!(matches!(joined, Err(PairError::WrongCode)), "{joined:?}");
+    accepting.await.unwrap();
+    b.nothing_written().await;
+    assert!(b.paired.is_empty() && b.peers.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nonsense_while_pairing_costs_no_tries_and_does_no_harm() {
+    let (table, [a, b]) = strangers().await;
+    let code = a.node.show_code();
+    let stranger = raw_endpoint(&table, SecretKey::generate()).await;
+    // Marked as coming from the laptop that shows the code.
+    let half = [&[6, 0, 0, 0, 33, 0x42][..], &[7; 32]].concat();
+    let short = [6, 0, 0, 0, 2, 0x41, 0];
+    let confirm_first = [&[7, 0, 0, 0, 33][..], &[0; 33]].concat();
+    let too_long = [6, 0xff, 0xff, 0xff, 0xff];
+    for nonsense in [&half[..], &short, &confirm_first, &too_long, &half, &short] {
+        let connection = stranger.connect(a.node.addr(), PAIR).await.unwrap();
+        let (mut send, _receive) = connection.open_bi().await.unwrap();
+        send.write_all(nonsense).await.unwrap();
+        timeout(PATIENCE, connection.closed()).await.unwrap();
+    }
+    b.node.join_with_code(a.node.id(), &code).await.unwrap();
+}
+
+/// One laptop was removed on the other, and is paired again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_laptop_can_be_paired_again() {
+    let (_, _, mut a, mut b) = pair().await;
+    a.node.remove(b.node.id());
+    a.until(<[_]>::is_empty).await;
+    b.until(|peers| peers[0].reach == Reach::Offline).await;
+    let code = a.node.show_code();
+    b.node.join_with_code(a.node.id(), &code).await.unwrap();
+    a.connected().await;
+    b.connected().await;
 }
 
 async fn raw_endpoint(table: &MemoryLookup, key: SecretKey) -> Endpoint {

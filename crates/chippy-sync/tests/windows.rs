@@ -49,10 +49,9 @@ async fn a_thousand_copies_through_a_real_clipboard() {
     })
     .unwrap();
 
-    // Pair through the clipboard, the way a person would.
-    let ticket = far.offer().await.unwrap();
-    app.write(ticket.to_string(), Sharing::ThisLaptop).unwrap();
-    assert_eq!(near.pair_with_copied_ticket().await.unwrap().name, "far");
+    let code = far.show_code();
+    let peer = near.join_with_code(far.id(), &code).await.unwrap();
+    assert_eq!(peer.name, "far");
     tokio::task::block_in_place(|| {
         loop {
             let change = statuses.recv_timeout(PATIENCE).expect("never connected");

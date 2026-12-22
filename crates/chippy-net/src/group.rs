@@ -13,10 +13,11 @@ use tokio::{
 
 use crate::{
     clock,
-    lan::Lan,
+    code::{CodeOffer, Refusal},
+    lan::{Lan, Sighting},
     link::{self, Greeted, Link, LinkEvent},
     node::{NodeEvent, Peer, PeerStatus, Reach, laptop},
-    pairing::{self, Offer, Request, Ticket},
+    pairing::{self, Claim, Offer, Request, Ticket},
     wire::clean_name,
 };
 
@@ -34,10 +35,14 @@ const MAX_LINKS: usize = 4;
 /// Strangers can open connections, so only this many may be unidentified at once.
 const MAX_UNIDENTIFIED: usize = 32;
 const HANDSHAKE: Duration = Duration::from_secs(15);
+/// Anyone on the network can announce any number of laptops.
+const MAX_NEARBY: usize = 20;
 
 pub enum Control {
     Clipboard(LocalChange),
     Offer(Offer),
+    ShowCode(CodeOffer),
+    HideCode,
     Paired(Peer),
     Remove(EndpointId),
     Close(oneshot::Sender<()>),
@@ -65,10 +70,14 @@ pub struct Group {
     engine: Engine,
     members: BTreeMap<EndpointId, Member>,
     offer: Option<Offer>,
+    code: Option<CodeOffer>,
+    /// Laptops on this network that are showing a code.
+    nearby: BTreeMap<EndpointId, String>,
     local_changes: u64,
     attempts: u64,
     lan: Option<Lan>,
     reported: Option<Vec<PeerStatus>>,
+    reported_nearby: Vec<Peer>,
     events: mpsc::UnboundedSender<NodeEvent>,
     inputs: mpsc::Sender<Input>,
     input: mpsc::Receiver<Input>,
@@ -118,10 +127,13 @@ impl Group {
             name,
             members: BTreeMap::new(),
             offer: None,
+            code: None,
+            nearby: BTreeMap::new(),
             local_changes: 0,
             attempts: 0,
             lan,
             reported: None,
+            reported_nearby: Vec::new(),
             events,
             inputs,
             input,
@@ -135,7 +147,7 @@ impl Group {
     pub async fn run(
         mut self,
         mut controls: mpsc::UnboundedReceiver<Control>,
-        mut found: mpsc::Receiver<EndpointId>,
+        mut found: mpsc::Receiver<Sighting>,
     ) {
         let watcher = tokio::spawn(watch_addresses(self.endpoint.clone(), self.inputs.clone()));
         let unidentified = Arc::new(Semaphore::new(MAX_UNIDENTIFIED));
@@ -157,7 +169,7 @@ impl Group {
                     None => break,
                 },
                 Some(input) = self.input.recv() => self.input(input),
-                Some(id) = found.recv() => self.found(id),
+                Some(sighting) = found.recv() => self.found(sighting),
                 Some(incoming) = self.endpoint.accept() => {
                     let Ok(permit) = unidentified.clone().try_acquire_owned() else {
                         incoming.refuse();
@@ -176,6 +188,9 @@ impl Group {
                         self.woke_up();
                     }
                     last_tick = now;
+                    if self.code.as_ref().is_some_and(|offer| offer.has_expired(now)) {
+                        self.show_code(None);
+                    }
                 }
             }
         }
@@ -206,7 +221,9 @@ impl Group {
                 self.act(actions);
             }
             Control::Offer(offer) => self.offer = Some(offer),
-            Control::Paired(peer) => self.add(peer),
+            Control::ShowCode(offer) => self.show_code(Some(offer)),
+            Control::HideCode => self.show_code(None),
+            Control::Paired(peer) => self.paired(peer),
             Control::Remove(id) => {
                 self.engine.remove_peer(laptop(id));
                 // Dropping the links closes them.
@@ -237,9 +254,7 @@ impl Group {
             Input::Link { id, number, event } => self.link_event(id, number, event),
             Input::AddressChanged => {
                 tracing::info!("the network changed");
-                if let Some(lan) = &self.lan {
-                    lan.restart();
-                }
+                self.look_again();
                 for member in self.members.values_mut() {
                     member.dial_soon();
                 }
@@ -250,9 +265,11 @@ impl Group {
     /// Someone connected and proved which key they hold.
     fn knock(&mut self, connection: Connection, permit: OwnedSemaphorePermit) {
         let inputs = self.inputs.clone();
-        if connection.alpn() == pairing::ALPN && self.offer.is_some() {
+        if connection.alpn() == pairing::ALPN && (self.offer.is_some() || self.code.is_some()) {
+            let me = self.endpoint.id();
+            let code = self.code.as_ref().map(|offer| offer.code.clone());
             tokio::spawn(async move {
-                if let Some(request) = pairing::read_request(&connection).await {
+                if let Some(request) = pairing::read_request(&connection, me, code).await {
                     let _ = inputs.send(Input::PairRequest(request)).await;
                 }
                 drop(permit);
@@ -274,15 +291,44 @@ impl Group {
 
     fn pair(&mut self, request: Request) {
         let now = clock::now();
-        let accepts = |offer: &Offer| offer.accepts(&request.secret, now);
-        if !self.offer.as_ref().is_some_and(accepts) {
-            request.refuse();
+        let verdict = match &request.claim {
+            Claim::Ticket(secret) => match &self.offer {
+                Some(offer) if offer.accepts(secret, now) => Ok(()),
+                _ => Err(Refusal::Expired),
+            },
+            // Judged here, one at a time, so tries made at the same moment all count.
+            Claim::Code { code, matches, .. } => match &mut self.code {
+                Some(offer) => offer.judge(code, *matches, now),
+                None => Err(Refusal::Expired),
+            },
+        };
+        if let Err(why) = verdict {
+            tracing::info!(?why, "refused to pair");
+            if why == Refusal::Locked {
+                self.show_code(None);
+                let _ = self.events.send(NodeEvent::CodeLocked);
+            }
+            request.refuse(why);
             return;
         }
-        self.offer = None;
-        self.add(request.peer.clone());
+        self.paired(request.peer.clone());
         let name = self.name.clone();
         tokio::spawn(async move { request.accept(&name).await });
+    }
+
+    fn paired(&mut self, peer: Peer) {
+        tracing::info!("paired");
+        self.offer = None;
+        self.show_code(None);
+        self.add(peer.clone());
+        let _ = self.events.send(NodeEvent::Paired(peer));
+    }
+
+    fn show_code(&mut self, offer: Option<CodeOffer>) {
+        self.code = offer;
+        if let Some(lan) = &self.lan {
+            lan.announce_name(self.code.is_some().then_some(&*self.name));
+        }
     }
 
     fn add(&mut self, peer: Peer) {
@@ -301,8 +347,36 @@ impl Group {
         member.dial_soon();
     }
 
-    /// A paired laptop showed up on this network.
-    fn found(&mut self, id: EndpointId) {
+    /// Starts looking for laptops afresh. What was found on another network is no use here.
+    fn look_again(&mut self) {
+        self.nearby.clear();
+        if let Some(lan) = &self.lan {
+            lan.restart();
+        }
+    }
+
+    /// Something was heard about a laptop on this network.
+    fn found(&mut self, sighting: Sighting) {
+        let id = match sighting {
+            Sighting::Seen { id, name } => {
+                match name {
+                    Some(name)
+                        if self.nearby.len() < MAX_NEARBY || self.nearby.contains_key(&id) =>
+                    {
+                        self.nearby.insert(id, clean_name(&name));
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.nearby.remove(&id);
+                    }
+                }
+                id
+            }
+            Sighting::Gone(id) => {
+                self.nearby.remove(&id);
+                return;
+            }
+        };
         if let Some(member) = self.members.get_mut(&id)
             && member.links.is_empty()
             && member.dial.is_none()
@@ -397,9 +471,7 @@ impl Group {
             member.dial_soon();
             self.engine.disconnected(laptop(*id));
         }
-        if let Some(lan) = &self.lan {
-            lan.restart();
-        }
+        self.look_again();
         let endpoint = self.endpoint.clone();
         tokio::spawn(async move { endpoint.network_change().await });
     }
@@ -470,6 +542,23 @@ impl Group {
         if self.reported.as_ref() != Some(&status) {
             self.reported = Some(status.clone());
             let _ = self.events.send(NodeEvent::Peers(status));
+        }
+        // A laptop that is already connected needs no pairing. One that is paired but not
+        // connected might, because it may have removed this one.
+        let is_connected =
+            |id| matches!(self.members.get(id), Some(member) if !member.links.is_empty());
+        let nearby: Vec<Peer> = self
+            .nearby
+            .iter()
+            .filter(|(id, _)| !is_connected(*id))
+            .map(|(&id, name)| Peer {
+                id,
+                name: name.clone(),
+            })
+            .collect();
+        if self.reported_nearby != nearby {
+            self.reported_nearby.clone_from(&nearby);
+            let _ = self.events.send(NodeEvent::Nearby(nearby));
         }
     }
 }

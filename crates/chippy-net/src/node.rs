@@ -15,6 +15,7 @@ use tokio::{
 };
 
 use crate::{
+    code::{Code, CodeOffer},
     group::{Control, Group},
     lan::Lan,
     link,
@@ -55,6 +56,12 @@ pub enum NodeEvent {
     Write { body: Body, after: u64 },
     /// The paired laptops, or how they are reached, changed.
     Peers(Vec<PeerStatus>),
+    /// The laptops on this network that are showing a pairing code. Anyone can claim any name.
+    Nearby(Vec<Peer>),
+    /// Pairing finished, whichever laptop started it. No code or ticket works any more.
+    Paired(Peer),
+    /// The code this laptop was showing was typed wrong too often and has stopped working.
+    CodeLocked,
 }
 
 pub enum Network {
@@ -167,6 +174,28 @@ impl Node {
             return Err(PairError::OwnTicket);
         }
         let peer = pairing::join(&self.endpoint, ticket, &self.name).await?;
+        self.control
+            .send(Control::Paired(peer.clone()))
+            .map_err(|_| PairError::Stopped)?;
+        Ok(peer)
+    }
+
+    /// Makes a code that pairs one laptop on this network, for [`crate::CODE_LIFETIME`]. Any
+    /// earlier code stops working. This laptop's name is announced on the network until then.
+    pub fn show_code(&self) -> Code {
+        let code = Code::generate();
+        self.tell(Control::ShowCode(CodeOffer::new(code.clone())));
+        code
+    }
+
+    /// Makes the code stop working.
+    pub fn hide_code(&self) {
+        self.tell(Control::HideCode);
+    }
+
+    /// Pairs with a nearby laptop using the code it shows.
+    pub async fn join_with_code(&self, id: EndpointId, code: &Code) -> Result<Peer, PairError> {
+        let peer = pairing::join_with_code(&self.endpoint, id, code, &self.name).await?;
         self.control
             .send(Control::Paired(peer.clone()))
             .map_err(|_| PairError::Stopped)?;

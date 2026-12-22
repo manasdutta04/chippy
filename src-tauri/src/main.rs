@@ -1,6 +1,7 @@
-//! The app shell for M1: a tray menu and nothing else.
+//! The app shell: a tray menu, and a window for adding a laptop.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod pairing;
 mod store;
 mod system;
 mod tray;
@@ -9,7 +10,7 @@ use std::{process::ExitCode, time::Duration};
 
 use chippy_net::{Config, Network};
 use chippy_sync::{Status, Sync};
-use tauri::{AppHandle, Manager, RunEvent, async_runtime};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent, async_runtime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tokio::time::timeout;
 
@@ -20,10 +21,15 @@ fn main() -> ExitCode {
     let app = tauri::Builder::default()
         // First, so a second copy stops before it touches anything.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            tell(
-                app,
-                "Chippy is already running. Look for it in the menu bar or tray.",
-            );
+            // Someone looking for Chippy with nothing paired yet wants to add a laptop.
+            if app.try_state::<Sync>().is_some() && !tray::has_laptops(app) {
+                pairing::open(app);
+                return;
+            }
+            app.dialog()
+                .message("Chippy is already running. Look for it in the menu bar or tray.")
+                .title("Chippy")
+                .show(|_| {});
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -31,6 +37,7 @@ fn main() -> ExitCode {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             store::start_log(app.handle());
             system::stay_awake();
+            app.manage(pairing::Pairing::new());
             tray::create(app.handle())?;
             let handle = app.handle().clone();
             async_runtime::spawn(async move {
@@ -46,11 +53,25 @@ fn main() -> ExitCode {
             });
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == pairing::WINDOW && matches!(event, WindowEvent::Destroyed) {
+                pairing::closed(window.app_handle());
+            }
+        })
+        // Each one also has to be listed in build.rs and allowed in a capability.
+        .invoke_handler(tauri::generate_handler![
+            pairing::watch_pairing,
+            pairing::start_pairing,
+            pairing::close_pairing,
+            pairing::join_nearby,
+            pairing::copy_invitation,
+            pairing::accept_invitation,
+        ])
         .build(tauri::generate_context!());
     match app {
         Ok(app) => {
             app.run(|_, event| {
-                // There are no windows, so only the menu may end the app.
+                // Chippy keeps running without a window. Only the menu may end it.
                 if let RunEvent::ExitRequested {
                     code: None, api, ..
                 } = event
@@ -83,18 +104,14 @@ async fn start(
         if let Status::Peers(peers) = &status {
             saver.save(peers);
         }
-        tray::update(&handle, status);
+        tray::update(&handle, &status);
+        pairing::update(&handle, &status);
     })
     .await?;
     app.manage(sync);
     tray::ready(app);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "started");
     Ok(())
-}
-
-/// Shows a short message with an OK button.
-fn tell(app: &AppHandle, message: impl Into<String>) {
-    app.dialog().message(message).title("Chippy").show(|_| {});
 }
 
 fn quit(app: &AppHandle) {

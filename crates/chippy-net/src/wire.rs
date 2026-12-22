@@ -23,8 +23,12 @@ const CLIP: u8 = 2;
 const ACK: u8 = 3;
 const PAIR: u8 = 4;
 const PAIRED: u8 = 5;
+const EXCHANGE: u8 = 6;
+const CONFIRM: u8 = 7;
 
 const FORMAT_TEXT: u8 = 0;
+/// A side marker and a point on the curve.
+const EXCHANGE_BYTES: usize = 33;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
@@ -49,9 +53,16 @@ pub enum Message {
     Paired {
         name: String,
     },
+    /// One half of the exchange that checks a pairing code.
+    Exchange(Vec<u8>),
+    /// Shows that the sender knows the pairing code.
+    Confirm {
+        proof: Secret,
+        name: String,
+    },
 }
 
-/// The one-time secret in a pairing ticket.
+/// Something only used once: what a pairing ticket holds, or proof of knowing a code.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Secret(pub [u8; 32]);
 
@@ -103,6 +114,10 @@ impl Message {
                 (PAIR, [secret.0.as_slice(), name.as_bytes()].concat())
             }
             Message::Paired { name } => (PAIRED, name.as_bytes().to_vec()),
+            Message::Exchange(half) => (EXCHANGE, half.clone()),
+            Message::Confirm { proof, name } => {
+                (CONFIRM, [proof.0.as_slice(), name.as_bytes()].concat())
+            }
         };
         let mut frame = Vec::with_capacity(5 + payload.len());
         frame.push(kind);
@@ -162,6 +177,15 @@ impl Message {
             PAIRED => Message::Paired {
                 name: decode_name(payload)?,
             },
+            EXCHANGE if payload.len() == EXCHANGE_BYTES => Message::Exchange(payload.to_vec()),
+            EXCHANGE => return Err(WireError::Malformed),
+            CONFIRM => {
+                let (proof, name) = split::<32>(payload)?;
+                Message::Confirm {
+                    proof: Secret(proof),
+                    name: decode_name(name)?,
+                }
+            }
             _ => return Ok(None),
         };
         Ok(Some(message))
@@ -286,6 +310,11 @@ mod tests {
             Message::Paired {
                 name: "MacBook".into(),
             },
+            Message::Exchange(vec![4; EXCHANGE_BYTES]),
+            Message::Confirm {
+                proof: Secret([5; 32]),
+                name: "ThinkPad".into(),
+            },
         ] {
             assert_eq!(round_trip(&message), message);
         }
@@ -313,6 +342,10 @@ mod tests {
     #[test]
     fn bad_input_is_refused() {
         assert_eq!(Message::decode(ACK, &[0; 17]), Err(WireError::Malformed));
+        for (kind, length) in [(EXCHANGE, 32), (EXCHANGE, 34), (CONFIRM, 31)] {
+            let payload = vec![0; length];
+            assert_eq!(Message::decode(kind, &payload), Err(WireError::Malformed));
+        }
         assert_eq!(
             Message::decode(CLIP, &[0; CLIP_HEADER - 1]),
             Err(WireError::Malformed)
@@ -334,7 +367,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn no_input_makes_the_parser_panic(kind in 0..8u8, payload in prop::collection::vec(any::<u8>(), 0..400)) {
+        fn no_input_makes_the_parser_panic(kind in 0..10u8, payload in prop::collection::vec(any::<u8>(), 0..400)) {
             let _ = Message::decode(kind, &payload);
         }
 

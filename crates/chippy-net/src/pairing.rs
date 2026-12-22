@@ -1,14 +1,17 @@
-//! Pairing with a ticket.
+//! Pairing, with a ticket or a code.
 //!
-//! The ticket holds the address and public key of the laptop that made it, plus a random
-//! secret. The connection is already encrypted and proves both keys, so showing the secret is
-//! enough to prove that the other laptop was given the ticket. This is for M1 only: short
-//! codes need a password-authenticated key exchange, which comes with M4.
+//! A ticket holds the address and public key of the laptop that made it, plus a random secret.
+//! The connection is already encrypted and proves both keys, so showing the secret is enough to
+//! prove that the other laptop was given the ticket. A code is too short to send like that, and
+//! `code.rs` says what happens instead.
 
 use std::{fmt, str::FromStr, time::Duration};
 
 use chippy_core::Time;
-use iroh::{Endpoint, EndpointAddr, endpoint::Connection};
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId,
+    endpoint::{Connection, ConnectionError, SendStream},
+};
 use iroh_tickets::{ParseError, Ticket as TicketFormat};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
@@ -16,6 +19,7 @@ use tokio::time::timeout;
 
 use crate::{
     clock,
+    code::{Code, Exchange, Refusal},
     node::Peer,
     wire::{self, Message, Secret, WireError},
 };
@@ -25,6 +29,11 @@ pub const ALPN: &[u8] = b"chippy/pair/1";
 const LIFETIME: Duration = Duration::from_secs(10 * 60);
 const STEP: Duration = Duration::from_secs(20);
 
+/// Sent when closing a connection, so the other laptop can say what went wrong.
+const REFUSED: u32 = 1;
+const WRONG_CODE: u32 = 3;
+const LOCKED: u32 = 4;
+
 #[derive(Debug, thiserror::Error)]
 pub enum PairError {
     #[error("that isn't a Chippy ticket")]
@@ -33,8 +42,12 @@ pub enum PairError {
     OwnTicket,
     #[error("the other laptop can't be reached")]
     Unreachable,
-    #[error("that ticket was already used or has expired")]
+    #[error("that ticket or code was already used or has expired")]
     Refused,
+    #[error("that code didn't match")]
+    WrongCode,
+    #[error("that code was wrong too often and no longer works")]
+    Locked,
     #[error("Chippy is shutting down")]
     Stopped,
 }
@@ -110,11 +123,7 @@ impl Offer {
 
 /// Uses a ticket from another laptop.
 pub async fn join(endpoint: &Endpoint, ticket: &Ticket, name: &str) -> Result<Peer, PairError> {
-    let unreachable = |_| PairError::Unreachable;
-    let connection = timeout(STEP, endpoint.connect(ticket.addr.clone(), ALPN))
-        .await
-        .map_err(unreachable)?
-        .map_err(|_| PairError::Unreachable)?;
+    let connection = connect(endpoint, ticket.addr.clone()).await?;
     let exchange = async {
         let (mut send, mut receive) = connection.open_bi().await.map_err(|_| WireError::Closed)?;
         let request = Message::Pair {
@@ -124,7 +133,9 @@ pub async fn join(endpoint: &Endpoint, ticket: &Ticket, name: &str) -> Result<Pe
         wire::send(&mut send, &request).await?;
         wire::receive(&mut receive).await
     };
-    let answer = timeout(STEP, exchange).await.map_err(unreachable)?;
+    let answer = timeout(STEP, exchange)
+        .await
+        .map_err(|_| PairError::Unreachable)?;
     connection.close(0u32.into(), b"done");
     match answer {
         Ok((Message::Paired { name }, _)) => Ok(Peer {
@@ -135,41 +146,142 @@ pub async fn join(endpoint: &Endpoint, ticket: &Ticket, name: &str) -> Result<Pe
     }
 }
 
-/// Reads the request from a laptop that wants to pair.
-pub async fn read_request(connection: &Connection) -> Option<Request> {
+/// Uses the code that another laptop is showing.
+pub async fn join_with_code(
+    endpoint: &Endpoint,
+    id: EndpointId,
+    code: &Code,
+    name: &str,
+) -> Result<Peer, PairError> {
+    let connection = connect(endpoint, id.into()).await?;
     let exchange = async {
-        let (send, mut receive) = connection.accept_bi().await.ok()?;
-        match wire::receive(&mut receive).await {
-            Ok((Message::Pair { secret, name }, _)) => Some(Request {
-                peer: Peer {
-                    id: connection.remote_id(),
-                    name,
-                },
-                secret,
-                connection: connection.clone(),
-                send,
-            }),
-            _ => None,
+        let (mut send, mut receive) = connection.open_bi().await.map_err(|_| WireError::Closed)?;
+        let (exchange, half) = Exchange::typed(code, endpoint.id(), id);
+        wire::send(&mut send, &Message::Exchange(half)).await?;
+        let (Message::Exchange(half), _) = wire::receive(&mut receive).await? else {
+            return Err(WireError::Malformed);
+        };
+        let proofs = exchange.finish(&half).ok_or(WireError::Malformed)?;
+        let confirm = Message::Confirm {
+            proof: proofs.mine,
+            name: name.to_owned(),
+        };
+        wire::send(&mut send, &confirm).await?;
+        match wire::receive(&mut receive).await? {
+            (Message::Confirm { proof, name }, _) => Ok((proofs.match_with(&proof), name)),
+            _ => Err(WireError::Malformed),
         }
     };
-    timeout(STEP, exchange).await.ok()?
+    let answer = timeout(STEP, exchange)
+        .await
+        .map_err(|_| PairError::Unreachable)?;
+    let ended = connection.close_reason();
+    connection.close(0u32.into(), b"done");
+    match answer {
+        Ok((true, name)) => Ok(Peer { id, name }),
+        // It said yes without knowing the code, so it is not the laptop that shows it.
+        Ok((false, _)) => Err(PairError::WrongCode),
+        Err(_) => Err(match ended {
+            Some(ConnectionError::ApplicationClosed(close)) => match close.error_code {
+                code if code == WRONG_CODE.into() => PairError::WrongCode,
+                code if code == LOCKED.into() => PairError::Locked,
+                _ => PairError::Refused,
+            },
+            _ => PairError::Unreachable,
+        }),
+    }
+}
+
+async fn connect(endpoint: &Endpoint, addr: EndpointAddr) -> Result<Connection, PairError> {
+    match timeout(STEP, endpoint.connect(addr, ALPN)).await {
+        Ok(Ok(connection)) => Ok(connection),
+        _ => Err(PairError::Unreachable),
+    }
+}
+
+/// Hears out a laptop that wants to pair. `code` is what this laptop is showing.
+pub async fn read_request(
+    connection: &Connection,
+    me: EndpointId,
+    code: Option<Code>,
+) -> Option<Request> {
+    let them = connection.remote_id();
+    let exchange = async {
+        let (mut send, mut receive) = connection.accept_bi().await.ok()?;
+        let (claim, name) = match wire::receive(&mut receive).await.ok()?.0 {
+            Message::Pair { secret, name } => (Claim::Ticket(secret), name),
+            Message::Exchange(half) => {
+                let code = code?;
+                let (exchange, my_half) = Exchange::showed(&code, me, them);
+                let proofs = exchange.finish(&half)?;
+                wire::send(&mut send, &Message::Exchange(my_half))
+                    .await
+                    .ok()?;
+                let (Message::Confirm { proof, name }, _) =
+                    wire::receive(&mut receive).await.ok()?
+                else {
+                    return None;
+                };
+                let claim = Claim::Code {
+                    code,
+                    matches: proofs.match_with(&proof),
+                    answer: proofs.mine,
+                };
+                (claim, name)
+            }
+            _ => return None,
+        };
+        Some(Request {
+            peer: Peer { id: them, name },
+            claim,
+            connection: connection.clone(),
+            send,
+        })
+    };
+    let request = timeout(STEP, exchange).await.ok().flatten();
+    if request.is_none() {
+        connection.close(REFUSED.into(), b"refused");
+    }
+    request
+}
+
+/// Why the other laptop thinks it may pair.
+pub enum Claim {
+    Ticket(Secret),
+    Code {
+        /// The code that was showing when it connected.
+        code: Code,
+        matches: bool,
+        /// Shows the other laptop that this one knows the code. Only sent if it matched.
+        answer: Secret,
+    },
 }
 
 pub struct Request {
     pub peer: Peer,
-    pub secret: Secret,
+    pub claim: Claim,
     connection: Connection,
-    send: iroh::endpoint::SendStream,
+    send: SendStream,
 }
 
 impl Request {
-    pub fn refuse(self) {
-        self.connection.close(1u32.into(), b"refused");
+    pub fn refuse(self, why: Refusal) {
+        let code = match why {
+            Refusal::Expired => REFUSED,
+            Refusal::Wrong => WRONG_CODE,
+            Refusal::Locked => LOCKED,
+        };
+        self.connection.close(code.into(), b"refused");
     }
 
     pub async fn accept(mut self, name: &str) {
-        let answer = Message::Paired {
-            name: name.to_owned(),
+        let name = name.to_owned();
+        let answer = match self.claim {
+            Claim::Ticket(_) => Message::Paired { name },
+            Claim::Code { answer, .. } => Message::Confirm {
+                proof: answer,
+                name,
+            },
         };
         if wire::send(&mut self.send, &answer).await.is_ok() && self.send.finish().is_ok() {
             // The other side closes once it has read the answer.
