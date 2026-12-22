@@ -1,0 +1,450 @@
+.panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 360px;
+  max-height: 460px;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+}
+
+.panel:focus {
+  outline: none;
+}
+
+.panel-motion {
+  animation: panel-open var(--panel-open) var(--ease-out);
+}
+
+.panel-motion[data-closing] {
+  opacity: 0;
+  transition: opacity var(--panel-close) var(--ease-in);
+}
+
+@keyframes panel-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Header */
+
+.panel-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 8px 8px 16px;
+}
+
+.status {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.status .flavour-bar {
+  align-self: center;
+  height: 12px;
+}
+
+/* The name and its state share a line until large text needs two. */
+.status-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  justify-content: flex-end;
+  min-width: 0;
+  margin-left: 4px;
+}
+
+.status-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Notice */
+
+.notice {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px 12px;
+}
+
+.notice p {
+  text-wrap: pretty;
+}
+
+.notice .action {
+  flex: none;
+}
+
+/* Chips */
+
+.panel-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel[data-previewing] .panel-body {
+  min-height: 240px;
+}
+
+.chips {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 8px;
+  overflow: hidden auto;
+}
+
+.panel[data-previewing] .chips {
+  opacity: 0;
+}
+
+/* The list holds focus for the whole panel. The selected chip is its focus indicator. */
+.chips:focus-visible {
+  outline: none;
+}
+
+.chip {
+  display: flex;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 12px 8px 8px;
+  border-radius: var(--radius);
+}
+
+.chip:hover {
+  background: var(--surface-hover);
+}
+
+.chip[aria-selected='true'] {
+  background: var(--surface-selected);
+}
+
+.chip:active {
+  background: var(--surface-pressed);
+}
+
+.chip:active .chip-body {
+  transform: translateY(1px);
+}
+
+.chip-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.chip-preview {
+  display: block;
+  /* Room for marks above and below the line, such as Hindi and Bengali vowel signs. */
+  padding-block: 2px;
+  margin-block: -2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.chip-code {
+  font-family: var(--font-code);
+  font-size: var(--type-mono);
+  tab-size: 2;
+}
+
+.chip-host {
+  font-weight: 600;
+}
+
+.chip-mask {
+  letter-spacing: 0.1em;
+}
+
+.chip-preview-colour {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.chip-swatch {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--line);
+  forced-color-adjust: none;
+}
+
+.chip-meta {
+  display: flex;
+}
+
+.chip-origin {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-meta > :not(.chip-origin) {
+  flex: none;
+  white-space: pre;
+}
+
+.chip-number {
+  align-self: center;
+}
+
+.chip[aria-selected='true'] .chip-number {
+  color: var(--text);
+}
+
+/* The signature moment: a chip from another laptop slides in, then its flavour runs down. */
+
+.chip[data-arrival='remote'] {
+  animation: chip-arrive calc(var(--arrive) * 0.75) var(--ease-out) backwards;
+}
+
+.chip[data-arrival='remote'] .flavour-bar::before {
+  transform-origin: top;
+  animation: flavour-arrive calc(var(--arrive) * 0.6) var(--ease-out) calc(var(--arrive) * 0.4)
+    backwards;
+}
+
+.chip[data-arrival='local'] {
+  animation: fade-in var(--panel-open) var(--ease-out);
+}
+
+@keyframes chip-arrive {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes flavour-arrive {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* Full text, while Space is held */
+
+.full-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 16px;
+}
+
+.full-text-source {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.full-text-count {
+  flex: none;
+  margin-left: auto;
+}
+
+.full-text-body {
+  flex: 1;
+  min-height: 0;
+  padding-block: 8px;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Footer */
+
+.panel-footer {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+}
+
+.hints {
+  flex-wrap: wrap;
+}
+
+.hint,
+.footer-action {
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+}
+
+.hint {
+  color: var(--text-muted);
+}
+
+.hint kbd,
+.footer-action {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.hint:hover,
+.footer-action:hover {
+  background: var(--surface-hover);
+}
+
+.hint:active,
+.footer-action:active {
+  background: var(--surface-pressed);
+}
+
+.footer-message {
+  align-items: center;
+  min-height: 37px;
+  padding-left: 16px;
+}
+
+.footer-action {
+  flex: none;
+}
+
+/* Menu */
+
+.menu-anchor {
+  flex: none;
+}
+
+.menu {
+  position: absolute;
+  z-index: 1;
+  top: 40px;
+  right: 8px;
+  min-width: 176px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.menu-item {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  text-align: left;
+}
+
+.menu-item:focus {
+  outline: none;
+  background: var(--surface-selected);
+}
+
+.menu-item:active {
+  background: var(--surface-pressed);
+}
+
+/* Nothing to list yet */
+
+.empty {
+  display: grid;
+  place-items: center;
+  min-height: 144px;
+  padding: 16px 16px 40px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.empty span {
+  display: block;
+}
+
+.welcome {
+  padding: 4px 16px 16px;
+  overflow-y: auto;
+}
+
+.welcome p {
+  text-wrap: pretty;
+}
+
+/* Two laptops, one above the other. Used before pairing and again once it is done. */
+
+.laptop-pair {
+  margin: 16px 0;
+}
+
+.laptop-pair li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  align-items: center;
+  min-height: 32px;
+}
+
+.laptop-pair .flavour-bar {
+  align-self: center;
+  height: 20px;
+}
+
+.laptop-pair .muted {
+  margin-left: auto;
+}
+
+@media (forced-colors: active) {
+  .chip[aria-selected='true'],
+  .menu-item:focus {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .chip[aria-selected='true'] :is(.meta, .muted) {
+    color: HighlightText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-motion {
+    animation-name: fade-in;
+  }
+
+  .chip[data-arrival='remote'] {
+    animation: fade-in var(--arrive) linear;
+  }
+
+  .chip[data-arrival='remote'] .flavour-bar::before {
+    animation: none;
+  }
+
+  .chip:active .chip-body {
+    transform: none;
+  }
+}
