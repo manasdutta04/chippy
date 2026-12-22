@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+publish = false
+
+[workspace.dependencies]
+chippy-core = { path = "crates/chippy-core" }
+chippy-clipboard = { path = "crates/chippy-clipboard" }
+chippy-net = { path = "crates/chippy-net" }
+chippy-sync = { path = "crates/chippy-sync" }
+
+iroh = "=1.7.0"
+iroh-mdns-address-lookup = "=0.6.1"
+iroh-tickets = "=1.0.0"
+keyring = "=4.2.0"
+libc = "0.2"
+n0-future = "0.3"
+objc2 = "=0.6.5"
+objc2-app-kit = "=0.3.2"
+objc2-foundation = "=0.3.2"
+postcard = { version = "1", features = ["use-std"] }
+proptest = "1.12"
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tauri = "=2.13.1"
+tauri-build = "=2.8.1"
+tauri-plugin-dialog = "=2.9.0"
+tauri-plugin-single-instance = "=2.5.5"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+windows-sys = "0.61"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
