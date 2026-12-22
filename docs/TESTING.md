@@ -118,6 +118,7 @@ M4, with a test build at 125% scaling and the demo laptop. Everything here was d
 - "Add an app" offered the apps that were open, by the names they give themselves. A copy from the chosen one was neither recorded nor sent, and after removing it again the next copy was
 - "Clear" emptied the panel. Start at login went on and off, and the registry agreed. "Remove" unpaired the demo laptop and cut it off. Esc closed the window
 - The tray menu has "Settings" and no longer "Unpair"
+- The installed release build went through pairing and settings as well. There it set itself to start at login at the first pairing, said so in the window, and the registry agreed
 
 On GitHub's Apple silicon Mac: the tests for the sync rules, networking, clipboard and Keychain pass. The app itself is not opened there, and the Intel build is only compiled.
 
