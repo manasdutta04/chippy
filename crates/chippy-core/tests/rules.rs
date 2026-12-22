@@ -405,6 +405,28 @@ fn laptops_that_are_not_paired_are_ignored() {
 }
 
 #[test]
+fn clearing_the_list_forgets_everything_here_and_sends_nothing_late() {
+    let mut world = World::new(5);
+    world.copy(A, "delivered");
+    world.advance(20);
+    world.unlink();
+    world.copy(A, "waiting");
+    world.laptop(A).engine.clear_history();
+    assert!(world.history(A).is_empty());
+    let now = world.clock(A);
+    assert!(world.laptop(A).engine.undo_remove(now).is_empty());
+    world.link();
+    world.advance(100);
+    assert_eq!(world.history(B), ["delivered"]);
+    // The clipboard is not touched, and the next copy works as ever.
+    assert_eq!(world.clipboard(A).as_deref(), Some("waiting"));
+    world.copy(A, "next");
+    world.advance(100);
+    assert_eq!(world.history(B), ["next", "delivered"]);
+    assert_eq!(world.history(A), ["next"]);
+}
+
+#[test]
 fn an_unpaired_laptop_takes_its_clips_with_it() {
     let mut world = World::new(5);
     world.copy(A, "from a");

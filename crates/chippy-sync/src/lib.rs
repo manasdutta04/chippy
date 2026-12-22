@@ -4,8 +4,9 @@
 
 use std::{sync::Arc, thread, time::Duration};
 
+pub use chippy_clipboard::open_apps;
 use chippy_clipboard::{Clipboard, Event, Sharing};
-pub use chippy_core::{App, Rules};
+pub use chippy_core::{App, Rules, clean_name};
 use chippy_core::{Body, Clip, ClipKey, LocalChange};
 use chippy_net::{Code, Config, EndpointId, Node, NodeEvent, PairError, Peer, PeerStatus, Ticket};
 
@@ -154,6 +155,16 @@ impl Sync {
     /// Brings back the clip that was removed last, if that was only seconds ago.
     pub fn undo_remove(&self) {
         self.node.undo_remove();
+    }
+
+    /// Empties the list of recent clips on this laptop.
+    pub fn clear_history(&self) {
+        self.node.clear_history();
+    }
+
+    /// Changes what this laptop is called on the others.
+    pub fn rename(&self, name: &str) {
+        self.node.rename(name);
     }
 
     /// Changes what stays private. Waits for the clipboard thread, so do not call this on a

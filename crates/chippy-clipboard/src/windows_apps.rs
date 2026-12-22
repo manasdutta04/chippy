@@ -5,13 +5,16 @@ use std::{collections::HashMap, path::Path, ptr};
 use chippy_core::App;
 use windows_sys::{
     Win32::{
-        Foundation::{CloseHandle, HWND},
+        Foundation::{CloseHandle, HWND, LPARAM},
         Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
         System::Threading::{
             OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
             QueryFullProcessImageNameW,
         },
-        UI::WindowsAndMessaging::GetWindowThreadProcessId,
+        UI::WindowsAndMessaging::{
+            EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowTextLengthW,
+            GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
+        },
     },
     core::PCWSTR,
 };
@@ -36,6 +39,43 @@ pub fn sources(owner: HWND, front: HWND) -> Vec<Program> {
         sources.swap(0, 1);
     }
     sources
+}
+
+/// The programs that have a window of their own on screen. Store apps are missing, because
+/// their windows all belong to one program that draws the frame.
+pub fn open() -> Vec<App> {
+    unsafe extern "system" fn collect(window: HWND, windows: LPARAM) -> i32 {
+        // SAFETY: `windows` is the list that `open` passed in, which outlives the call. The
+        // other calls only ask about a window.
+        unsafe {
+            let is_an_app = IsWindowVisible(window) != 0
+                && GetWindow(window, GW_OWNER).is_null()
+                && GetWindowTextLengthW(window) > 0
+                && GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0;
+            if is_an_app {
+                (*(windows as *mut Vec<isize>)).push(window as isize);
+            }
+        }
+        1
+    }
+    let mut windows: Vec<isize> = Vec::new();
+    // SAFETY: the callback gets a pointer to `windows`, which lives until this returns.
+    unsafe { EnumWindows(Some(collect), (&raw mut windows) as LPARAM) };
+    let mut names = Names::default();
+    // SAFETY: no preconditions.
+    let own = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() };
+    windows
+        .into_iter()
+        .filter(|window| {
+            let mut process = 0;
+            // SAFETY: `process` is valid for writes.
+            unsafe { GetWindowThreadProcessId(*window as HWND, &mut process) };
+            process != own
+        })
+        .filter_map(|window| program(window as HWND))
+        .filter(|program| ![FRAME_HOST, WEB_VIEW].contains(&program.app.id()))
+        .map(|program| names.named(program))
+        .collect()
 }
 
 fn program(window: HWND) -> Option<Program> {
@@ -158,5 +198,10 @@ mod tests {
         assert_eq!(description(&format!("{folder}\\win.ini")), None);
         assert_eq!(description("no such file"), None);
         assert!(sources(ptr::null_mut(), ptr::null_mut()).is_empty());
+        // Whatever is open on this computer. Each entry is a program file with a name.
+        for app in open() {
+            assert!(app.id().ends_with(".exe") && !app.name().is_empty());
+            assert!(![FRAME_HOST, WEB_VIEW].contains(&app.id()));
+        }
     }
 }

@@ -28,6 +28,15 @@ pub enum Error {
     System(#[from] std::io::Error),
 }
 
+/// The apps that have a window open now, by name. For choosing one to ignore before anything
+/// was ever copied from it.
+pub fn open_apps() -> Vec<App> {
+    let mut apps = platform::open_apps();
+    apps.sort_by_cached_key(|app| app.name().to_lowercase());
+    apps.dedup_by(|a, b| a.id() == b.id());
+    apps
+}
+
 /// Something the clipboard thread noticed.
 #[derive(Clone, Debug)]
 pub enum Event {

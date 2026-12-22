@@ -9,40 +9,40 @@ use crate::look::is_invisible;
 /// Ignored until the user says otherwise, because not all of them mark what they copy as
 /// private. Windows apps go by file name and Mac apps by bundle ID. Checked against the package
 /// lists of Scoop and Homebrew, except those marked with a star.
-const PASSWORD_MANAGERS: &[&str] = &[
+const PASSWORD_MANAGERS: &[(&str, &str)] = &[
     // Windows
-    "1password.exe",
-    "authpass.exe",
-    "bitwarden.exe",
-    "buttercup.exe",
-    "dashlane.exe", // *
-    "enpass.exe",
-    "keepass.exe",
-    "keepassxc.exe",
-    "keeperpasswordmanager.exe", // *
-    "keeweb.exe",
-    "nordpass.exe",
-    "protonpass.exe",
-    "robotaskbaricon.exe", // * RoboForm
+    ("1password.exe", "1Password"),
+    ("authpass.exe", "AuthPass"),
+    ("bitwarden.exe", "Bitwarden"),
+    ("buttercup.exe", "Buttercup"),
+    ("dashlane.exe", "Dashlane"), // *
+    ("enpass.exe", "Enpass"),
+    ("keepass.exe", "KeePass"),
+    ("keepassxc.exe", "KeePassXC"),
+    ("keeperpasswordmanager.exe", "Keeper"), // *
+    ("keeweb.exe", "KeeWeb"),
+    ("nordpass.exe", "NordPass"),
+    ("protonpass.exe", "Proton Pass"),
+    ("robotaskbaricon.exe", "RoboForm"), // *
     // macOS
-    "com.1password.1password",
-    "com.agilebits.onepassword7",
-    "com.apple.keychainaccess", // *
-    "com.apple.passwords",      // *
-    "com.bitwarden.desktop",
-    "com.hicknhacksoftware.macpass",
-    "com.keepersecurity.passwordmanager",
-    "com.lastpass.lastpass",
-    "com.lastpass.lastpassmacdesktop",
-    "com.nordsec.nordpass",
-    "com.sibersystems.roboform",
-    "com.sibersystems.roboformmac",
-    "in.sinew.enpass-desktop",
-    "me.proton.pass.electron",
-    "net.antelle.keeweb",
-    "org.keepassx.keepassxc",
-    "org.keepassxc.keepassxc",
-    "pw.buttercup.desktop",
+    ("com.1password.1password", "1Password"),
+    ("com.agilebits.onepassword7", "1Password"),
+    ("com.apple.keychainaccess", "Keychain Access"), // *
+    ("com.apple.passwords", "Passwords"),            // *
+    ("com.bitwarden.desktop", "Bitwarden"),
+    ("com.hicknhacksoftware.macpass", "MacPass"),
+    ("com.keepersecurity.passwordmanager", "Keeper"),
+    ("com.lastpass.lastpass", "LastPass"),
+    ("com.lastpass.lastpassmacdesktop", "LastPass"),
+    ("com.nordsec.nordpass", "NordPass"),
+    ("com.sibersystems.roboform", "RoboForm"),
+    ("com.sibersystems.roboformmac", "RoboForm"),
+    ("in.sinew.enpass-desktop", "Enpass"),
+    ("me.proton.pass.electron", "Proton Pass"),
+    ("net.antelle.keeweb", "KeeWeb"),
+    ("org.keepassx.keepassxc", "KeePassXC"),
+    ("org.keepassxc.keepassxc", "KeePassXC"),
+    ("pw.buttercup.desktop", "Buttercup"),
 ];
 
 const MAX_NAME_CHARS: usize = 40;
@@ -112,7 +112,24 @@ impl Rules {
     pub fn ignores(&self, app: &App) -> bool {
         let is = |id: &str| id.eq_ignore_ascii_case(&app.id);
         self.ignored.iter().any(|other| is(&other.id))
-            || (PASSWORD_MANAGERS.iter().any(|id| is(id)) && !self.allowed.iter().any(|id| is(id)))
+            || (PASSWORD_MANAGERS.iter().any(|(id, _)| is(id))
+                && !self.allowed.iter().any(|id| is(id)))
+    }
+
+    /// The apps that the user added.
+    pub fn added(&self) -> &[App] {
+        &self.ignored
+    }
+
+    /// The password managers that are ignored without the user having said so, and those
+    /// that the user wants recorded after all. On Windows an app goes by its file name, so
+    /// `on_windows` picks the half of the list that can occur at all.
+    pub fn password_managers(&self, on_windows: bool) -> (Vec<App>, Vec<App>) {
+        let here = PASSWORD_MANAGERS
+            .iter()
+            .filter(|(id, _)| id.ends_with(".exe") == on_windows)
+            .map(|(id, name)| App::new(id, name));
+        here.partition(|app| self.ignores(app))
     }
 
     pub fn set_ignored(&mut self, app: &App, ignored: bool) {
@@ -151,8 +168,29 @@ mod tests {
         ] {
             assert_eq!(rules.ignores(&App::new(id, "")), ignored, "{id}");
         }
-        let lower_case = |id: &&str| id.to_lowercase() == **id;
+        let lower_case = |(id, _): &(&str, &str)| id.to_lowercase() == *id;
         assert!(PASSWORD_MANAGERS.iter().all(lower_case));
+    }
+
+    #[test]
+    fn the_lists_say_what_is_ignored_and_why() {
+        let mut rules = Rules::default();
+        let (ignored, allowed) = rules.password_managers(true);
+        assert!(allowed.is_empty() && rules.added().is_empty());
+        assert!(ignored.iter().all(|app| app.id().ends_with(".exe")));
+        assert!(ignored.iter().any(|app| app.name() == "KeePassXC"));
+        let (on_a_mac, _) = rules.password_managers(false);
+        assert!(on_a_mac.iter().all(|app| !app.id().ends_with(".exe")));
+        assert_eq!(ignored.len() + on_a_mac.len(), PASSWORD_MANAGERS.len());
+
+        rules.set_ignored(&App::new("KeePassXC.exe", ""), false);
+        rules.set_ignored(&App::new("Notes.exe", "Notes"), true);
+        let (ignored, allowed) = rules.password_managers(true);
+        assert!(ignored.iter().all(|app| app.name() != "KeePassXC"));
+        assert_eq!(allowed.len(), 1);
+        assert_eq!(allowed[0].name(), "KeePassXC");
+        assert_eq!(rules.added().len(), 1);
+        assert_eq!(rules.added()[0].name(), "Notes");
     }
 
     #[test]

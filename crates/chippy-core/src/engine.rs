@@ -152,6 +152,16 @@ impl Engine {
         actions
     }
 
+    /// Empties the list here. As with one removed clip, laptops that have not received a clip
+    /// yet will not get it, and the clipboard is not touched.
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.removed = None;
+        for peer in self.peers.values_mut() {
+            peer.outbox.clear();
+        }
+    }
+
     /// Call this now and then, so that a removed clip does not stay in memory.
     pub fn forget_removed(&mut self, now: Time) {
         self.removed.take_if(|removed| now.since(removed.at) > UNDO);

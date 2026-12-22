@@ -44,6 +44,8 @@ pub enum Control {
     Clipboard(LocalChange),
     RemoveClip(ClipKey),
     UndoRemove,
+    ClearHistory,
+    Rename(Arc<str>),
     Offer(Offer),
     ShowCode(CodeOffer),
     HideCode,
@@ -239,6 +241,17 @@ impl Group {
             Control::UndoRemove => {
                 let actions = self.engine.undo_remove(clock::now());
                 self.act(actions);
+            }
+            Control::ClearHistory => self.engine.clear_history(),
+            Control::Rename(name) => {
+                self.name = name;
+                if self.code.is_some()
+                    && let Some(lan) = &self.lan
+                {
+                    lan.announce_name(Some(&*self.name));
+                }
+                // Laptops say their name when they connect, so connect again.
+                self.hang_up();
             }
             Control::Offer(offer) => self.offer = Some(offer),
             Control::ShowCode(offer) => self.show_code(Some(offer)),

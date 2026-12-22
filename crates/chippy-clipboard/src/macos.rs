@@ -13,8 +13,8 @@ use objc2::{
     rc::{Retained, autoreleasepool},
 };
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardAccessBehavior, NSPasteboardContentsOptions, NSPasteboardTypeString,
-    NSWorkspace,
+    NSApplicationActivationPolicy, NSPasteboard, NSPasteboardAccessBehavior,
+    NSPasteboardContentsOptions, NSPasteboardTypeString, NSRunningApplication, NSWorkspace,
 };
 use objc2_foundation::{NSString, ns_string};
 
@@ -38,6 +38,24 @@ pub struct Waker;
 impl Waker {
     pub fn wake(&self) {}
     pub fn stop(&self) {}
+}
+
+/// The apps in the Dock, which leaves out helpers that have no window.
+pub fn open_apps() -> Vec<App> {
+    let running = NSWorkspace::sharedWorkspace().runningApplications();
+    let own = NSRunningApplication::currentApplication().processIdentifier();
+    running
+        .iter()
+        .filter(|app| {
+            app.activationPolicy() == NSApplicationActivationPolicy::Regular
+                && app.processIdentifier() != own
+        })
+        .filter_map(|app| {
+            let id = app.bundleIdentifier()?.to_string();
+            let name = app.localizedName().map(|name| name.to_string());
+            Some(App::new(&id, name.as_deref().unwrap_or_default()))
+        })
+        .collect()
 }
 
 pub fn start(

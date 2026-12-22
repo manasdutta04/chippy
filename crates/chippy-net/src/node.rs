@@ -1,6 +1,9 @@
 //! This laptop's place in the group: who it is paired with, and what to do about each clip.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use chippy_core::{Body, Clip, ClipKey, LaptopId, LocalChange};
 use iroh::{
@@ -98,7 +101,7 @@ pub struct StartError(String);
 #[derive(Clone)]
 pub struct Node {
     endpoint: Endpoint,
-    name: Arc<str>,
+    name: Arc<Mutex<Arc<str>>>,
     control: mpsc::UnboundedSender<Control>,
 }
 
@@ -155,7 +158,7 @@ impl Node {
         tokio::spawn(group.run(controls, found));
         let node = Node {
             endpoint,
-            name,
+            name: Arc::new(Mutex::new(name)),
             control,
         };
         Ok((node, receiver))
@@ -203,7 +206,7 @@ impl Node {
         if ticket.id == self.endpoint.id() {
             return Err(PairError::OwnTicket);
         }
-        let peer = pairing::join(&self.endpoint, ticket, &self.name).await?;
+        let peer = pairing::join(&self.endpoint, ticket, &self.name()).await?;
         self.control
             .send(Control::Paired(peer.clone()))
             .map_err(|_| PairError::Stopped)?;
@@ -225,11 +228,31 @@ impl Node {
 
     /// Pairs with a nearby laptop using the code it shows.
     pub async fn join_with_code(&self, id: EndpointId, code: &Code) -> Result<Peer, PairError> {
-        let peer = pairing::join_with_code(&self.endpoint, id, code, &self.name).await?;
+        let peer = pairing::join_with_code(&self.endpoint, id, code, &self.name()).await?;
         self.control
             .send(Control::Paired(peer.clone()))
             .map_err(|_| PairError::Stopped)?;
         Ok(peer)
+    }
+
+    /// Empties the list of recent clips on this laptop.
+    pub fn clear_history(&self) {
+        self.tell(Control::ClearHistory);
+    }
+
+    /// Changes what this laptop is called. The paired laptops learn it by connecting again,
+    /// which they do at once.
+    pub fn rename(&self, name: &str) {
+        let name: Arc<str> = clean_name(name).into();
+        *self.name.lock().unwrap_or_else(PoisonError::into_inner) = name.clone();
+        self.tell(Control::Rename(name));
+    }
+
+    fn name(&self) -> Arc<str> {
+        self.name
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Unpairs a laptop and closes its connection.

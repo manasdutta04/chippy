@@ -318,6 +318,26 @@ async fn a_removed_clip_leaves_the_history_and_can_come_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_new_name_reaches_the_other_laptop_and_the_list_can_be_cleared() {
+    let (_, _, mut a, mut b) = pair().await;
+    a.copy("kept there");
+    assert_eq!(b.written().await.0, "kept there");
+    a.until_told(|a| a.history.len() == 1).await;
+
+    a.node.rename("  Desk\u{202e} Mac\n ");
+    b.until(|peers| peers[0].reach.is_connected() && peers[0].peer.name == "Desk Mac")
+        .await;
+    a.connected().await;
+    a.copy("after the new name");
+    assert_eq!(b.written().await.0, "after the new name");
+
+    a.node.clear_history();
+    a.until_told(|a| a.history.is_empty()).await;
+    b.nothing_written().await;
+    assert_eq!(b.history.len(), 2, "the other laptop keeps its own list");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_laptop_can_start_paused_and_still_pair() {
     let table = MemoryLookup::new();
     let key = SecretKey::generate();

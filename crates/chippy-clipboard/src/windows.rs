@@ -73,6 +73,10 @@ impl Waker {
     }
 }
 
+pub fn open_apps() -> Vec<chippy_core::App> {
+    windows_apps::open()
+}
+
 pub fn start(commands: Receiver<Command>, rules: Rules, on_event: OnEvent) -> Result<Waker, Error> {
     let (ready, started) = mpsc::channel();
     thread::Builder::new()
