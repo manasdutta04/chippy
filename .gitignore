@@ -8,3 +8,6 @@ Thumbs.db
 # Local tool state
 .claude/settings.local.json
 .shots/
+
+# Written by tauri-build
+src-tauri/gen/
