@@ -185,7 +185,7 @@ export const scenarios = {
   },
   pairingCode: {
     ...unpaired,
-    pairing: { nearby, code: { digits: '408215', expiresAt: 0 }, completed: null },
+    pairing: { nearby, code: { text: 'R4T9WHK', expiresAt: 0 }, completed: null },
   },
   paired: { ...base, clips: [], pairing: { nearby: [], code: null, completed: 'mac' } },
 } satisfies Record<string, Scenario>;

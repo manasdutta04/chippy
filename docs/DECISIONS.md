@@ -2,6 +2,16 @@
 
 Newest first. Each entry says what was chosen and why.
 
+## 2026-12-22: Pairing codes are 7 letters and digits
+
+The owner changed this from 6 digits, and the brief is updated to match. It raises the number of possible codes from one million to about 24 billion.
+
+- **0, 1, I, L and O are never used**, because they are easy to mistake for each other. Capitals and spaces do not matter when typing.
+- **Every code has at least one letter and one digit.**
+- **It is shown in two groups**, such as `K7M 4QXP`. With large text it stops growing at 36 px, where seven wide letters fill the panel.
+- The other rules stay: a code lasts 2 minutes, works once and is cancelled after 3 wrong tries. It still needs a password-authenticated key exchange, because 24 billion is few enough to try by computer.
+- M1 still uses its long ticket. Codes arrive with the pairing screens.
+
 ## 2026-12-22: M1
 
 - **Both laptops dial, and the one with the lower ID closes any spare connection.** Whichever wakes first reconnects, with no server to coordinate.

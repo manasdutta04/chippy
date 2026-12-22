@@ -123,6 +123,20 @@ const groups: readonly { title: string; entries: readonly Entry[] }[] = [
       },
       { id: 'large-offline', title: 'Offline', scenario: scenarios.offline, textScale: '2' },
       {
+        id: 'large-pair-start',
+        title: 'Add a laptop',
+        scenario: scenarios.pairingCode,
+        start: { pairing: { name: 'start' } },
+        textScale: '2',
+      },
+      {
+        id: 'large-pair-code',
+        title: 'Type the code',
+        scenario: scenarios.unpairedNearby,
+        start: { pairing: { name: 'enter-code', laptop: studio } },
+        textScale: '2',
+      },
+      {
         id: 'large-pairing',
         title: 'Add a laptop',
         scenario: scenarios.pairingCode,

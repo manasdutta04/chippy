@@ -2,6 +2,7 @@ import { useState, type SubmitEvent, type ReactNode } from 'react';
 import { useCountdownNow } from '../core/clock';
 import { useCore, useSnapshot } from '../core/context';
 import { flavourNames, formatCountdown, thisLaptopLabel } from '../core/format';
+import { CODE_LENGTH, CODE_SPLIT } from '../core/pairing-code';
 import type { JoinResult, Laptop, NearbyLaptop, PairingCode } from '../core/types';
 import { FlavourBar } from '../ui/FlavourBar';
 import { Icon } from '../ui/Icon';
@@ -92,15 +93,15 @@ function CodeOffer({ code }: { code: PairingCode }) {
     );
   }
 
-  const { digits } = code;
+  const { text } = code;
   return (
     <div className="code-offer">
       <p>
         On your other laptop, choose <strong>{thisLaptop.name}</strong> and type this code.
       </p>
-      <p className="code" aria-label={`Code: ${digits.split('').join(' ')}`}>
-        <span>{digits.slice(0, 3)}</span>
-        <span>{digits.slice(3)}</span>
+      <p className="code" aria-label={`Code: ${text.split('').join(' ')}`}>
+        <span>{text.slice(0, CODE_SPLIT)}</span>
+        <span>{text.slice(CODE_SPLIT)}</span>
       </p>
       <p className="meta">Works for {formatCountdown(left)}</p>
     </div>
@@ -184,7 +185,7 @@ function EnterCode({ laptop, failed, autoFocus, onBack }: EnterCodeProps) {
   const change = async (next: string) => {
     setCode(next);
     if (next.length > 0) setProblem(null);
-    if (next.length < 6) return;
+    if (next.length < CODE_LENGTH) return;
     setChecking(true);
     const result = await core.joinNearby(laptop.id, next);
     setChecking(false);

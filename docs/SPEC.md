@@ -44,7 +44,7 @@ Keep the clip format extensible so images can be added without breaking older ve
 
 **History.** I press the global shortcut. The panel opens with the newest clip selected. I press `Enter`, or `1` to `6`. The panel closes and the clip is pasted into the app I was using.
 
-**Pairing.** I choose "Add a laptop" on one machine and it shows a 6-digit code. I open Chippy on the other machine, choose the first laptop from the nearby list and type the code. Both screens confirm. Target: under 60 seconds.
+**Pairing.** I choose "Add a laptop" on one machine and it shows a 7-character code that mixes letters and digits. I open Chippy on the other machine, choose the first laptop from the nearby list and type the code. Both screens confirm. Target: under 60 seconds.
 
 **Laptop offline.** I copy while the other laptop is asleep. When it wakes, the clip appears in its history. It becomes the current clipboard only under the rules in section 5.
 

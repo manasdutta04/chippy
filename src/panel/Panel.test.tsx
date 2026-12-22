@@ -110,11 +110,11 @@ it('pairs from first launch using only the keyboard', async () => {
   await user.keyboard('{Enter}');
   screen.getByRole('button', { name: 'MacBook' }).focus();
   await user.keyboard('{Enter}');
-  await user.keyboard('111111');
+  await user.keyboard('AAAA222');
   expect(
     await screen.findByText('That code didn’t match. Check the other laptop and try again.'),
   ).toBeTruthy();
-  await user.keyboard(MOCK_CODE);
+  await user.keyboard(MOCK_CODE.toLowerCase());
   expect(await screen.findByRole('heading', { name: 'Paired with MacBook' })).toBeTruthy();
   await user.keyboard('{Enter}');
   expect(core.getSnapshot().pairing.completed).toBeNull();
@@ -126,7 +126,7 @@ it('stops taking codes after three wrong tries', async () => {
   await user.keyboard('{Enter}');
   await user.click(screen.getByRole('button', { name: 'MacBook' }));
   const input = screen.getByRole('textbox');
-  for (const code of ['111111', '222222', '333333']) {
+  for (const code of ['AAAA222', 'BBBB333', 'CCCC444']) {
     await user.type(input, code);
     await vi.waitFor(() => expect(input).toHaveProperty('value', ''));
   }

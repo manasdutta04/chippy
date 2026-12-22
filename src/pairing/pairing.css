@@ -79,7 +79,8 @@
   background: var(--surface-pressed);
 }
 
-.pairing-other {
+/* `.action` centres its text, which shows once this wraps. */
+.pairing .pairing-other {
   margin: 8px 0 -8px -12px;
   text-align: left;
 }
@@ -87,13 +88,13 @@
 .code-input {
   position: relative;
   display: grid;
-  /* Two groups of three, the way the other screen shows it. */
-  grid-template-columns: repeat(3, 1fr) 8px repeat(3, 1fr);
+  /* Two groups, the way the other screen shows it. */
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 4px repeat(4, minmax(0, 1fr));
   gap: 8px;
   margin: 4px 0 12px;
 }
 
-/* The real field sits on top, invisible. The digits below show its value and its caret. */
+/* The real field sits on top, invisible. The characters below show its value and its caret. */
 .code-input input {
   position: absolute;
   inset: 0;
@@ -102,7 +103,7 @@
   opacity: 0;
 }
 
-.code-digit {
+.code-character {
   display: grid;
   place-items: center;
   height: calc(44px * var(--text-scale));
@@ -113,11 +114,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.code-digit:nth-of-type(4) {
+.code-character[data-group-start] {
   grid-column: 5;
 }
 
-.code-input input:focus ~ .code-digit[data-next] {
+.code-input input:focus ~ .code-character[data-next] {
   border-bottom: 2px solid var(--focus);
 }
 

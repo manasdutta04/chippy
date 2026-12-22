@@ -55,7 +55,8 @@
   /* Monospace faces run large, so code is set 1px smaller to look the same size. */
   --type-mono: calc(12px * var(--text-scale));
   --type-meta: calc(11px * var(--text-scale));
-  --type-code: calc(28px * var(--text-scale));
+  /* Stops growing where seven wide letters fill the panel. */
+  --type-code: min(calc(28px * var(--text-scale)), 36px);
   --leading-body: calc(18px * var(--text-scale));
   --leading-meta: calc(14px * var(--text-scale));
 }

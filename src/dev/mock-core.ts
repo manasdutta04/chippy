@@ -4,7 +4,7 @@ import { mockClip, type MockClip, type Scenario } from './scenarios';
 const CODE_LIFETIME = 120_000;
 const HISTORY_LIMIT = 6;
 /** Any other code is treated as wrong. */
-export const MOCK_CODE = '123456';
+export const MOCK_CODE = 'K7M4QXP';
 const MAX_TRIES = 3;
 
 /** Extra controls for the gallery and tests. The app itself only sees `Core`. */
@@ -116,7 +116,7 @@ export function createMockCore(scenario: Scenario): MockCore {
     startPairing() {
       triesLeft = MAX_TRIES;
       setPairing({
-        code: { digits: MOCK_CODE, expiresAt: Date.now() + CODE_LIFETIME },
+        code: { text: MOCK_CODE, expiresAt: Date.now() + CODE_LIFETIME },
         completed: null,
       });
     },

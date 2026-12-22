@@ -78,8 +78,8 @@ export interface NearbyLaptop {
 }
 
 export interface PairingCode {
-  /** Six digits. */
-  readonly digits: string;
+  /** Seven letters and digits, as described in `pairing-code.ts`. */
+  readonly text: string;
   readonly expiresAt: number;
 }
 
