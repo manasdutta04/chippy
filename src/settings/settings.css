@@ -1,0 +1,276 @@
+.settings {
+  max-width: 600px;
+  padding: 8px 24px 24px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+}
+
+/* Titles in the margin, settings in one column. Lines separate groups instead of boxes. */
+
+.group {
+  display: grid;
+  grid-template-columns: calc(96px * var(--text-scale)) minmax(0, 1fr);
+  gap: 0 24px;
+  padding: 16px 0;
+}
+
+.group + .group {
+  border-top: 1px solid var(--line);
+}
+
+.group h2 {
+  padding: 5px 0;
+}
+
+.group-body > p {
+  padding-top: 5px;
+}
+
+.setting {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.setting > :first-child:not(.visually-hidden),
+.setting > legend + span {
+  padding: 5px 0;
+}
+
+.setting > .action {
+  flex: none;
+}
+
+.setting + .setting {
+  margin-top: 8px;
+}
+
+.setting-apart {
+  margin-top: 16px;
+}
+
+.setting-detail {
+  display: block;
+}
+
+.group-body > .setting-help {
+  max-width: 48ch;
+  padding: 0 0 8px;
+}
+
+/* Laptops */
+
+.laptops {
+  /* Puts the first name level with the group title. */
+  margin-top: -3px;
+}
+
+.laptop {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 48px;
+}
+
+.laptop > .flavour-bar {
+  align-self: center;
+  height: 32px;
+}
+
+.laptop-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.laptop-name .meta {
+  display: flex;
+  gap: 12px;
+}
+
+.name-field {
+  display: block;
+  width: 100%;
+  margin-left: -4px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+.name-field:hover {
+  background: var(--surface-hover);
+}
+
+.name-field:focus {
+  background: var(--surface-selected);
+}
+
+.laptop-remove {
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 2px;
+}
+
+.laptop-remove:hover {
+  color: var(--text);
+  text-decoration-color: currentcolor;
+}
+
+.laptop-removing p {
+  flex: 1;
+}
+
+.flavours {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.flavour-choice {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+}
+
+.flavour-choice .flavour-bar {
+  align-self: center;
+  height: 12px;
+}
+
+.flavour-choice:hover {
+  background: var(--surface-hover);
+}
+
+.flavour-choice:has(:checked) {
+  background: var(--surface-selected);
+}
+
+.flavour-choice:has(:checked) .flavour-bar {
+  height: 20px;
+}
+
+/* Excluded apps */
+
+.apps {
+  margin-bottom: 8px;
+}
+
+.apps li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+}
+
+/* Shortcut */
+
+.shortcut {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.shortcut .action[data-recording] {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.shortcut-problem {
+  text-align: right;
+}
+
+.shortcut-problem:not(:empty) {
+  margin-top: 4px;
+  color: var(--text);
+}
+
+/* Controls */
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 4px 0;
+  border: 1px solid var(--text-muted);
+  border-radius: 10px;
+  appearance: none;
+}
+
+.switch::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--text-muted);
+  transition: transform 120ms var(--ease-out);
+}
+
+.switch:checked {
+  border-color: var(--text);
+  background: var(--text);
+}
+
+.switch:checked::before {
+  background: var(--surface);
+  transform: translateX(16px);
+}
+
+.choices {
+  display: flex;
+}
+
+.choice {
+  min-height: 28px;
+  padding: 5px 12px;
+  border-radius: var(--radius);
+  color: var(--text-muted);
+}
+
+.choice:hover {
+  background: var(--surface-hover);
+}
+
+.choice:has(:checked) {
+  background: var(--surface-selected);
+  color: var(--text);
+}
+
+:is(.choice, .flavour-choice):has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+@media (forced-colors: active) {
+  .switch:checked {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+  }
+
+  :is(.choice, .flavour-choice):has(:checked) {
+    outline: 1px solid Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch::before {
+    transition: none;
+  }
+}

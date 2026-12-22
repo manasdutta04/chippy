@@ -1,0 +1,93 @@
+/*
+ * Every colour in the app comes from here. Components never use a raw colour value.
+ * src/styles/tokens.test.ts checks these pairs against WCAG AA.
+ */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  --surface: #f7f8f8;
+  --surface-hover: #eff1f2;
+  --surface-selected: #e6eaeb;
+  --surface-pressed: #dae0e2;
+  --text: #16191b;
+  --text-muted: #596267;
+  --line: #d9dee0;
+  --focus: #16191b;
+
+  --flavour-sea-salt: #1677a8;
+  --flavour-paprika: #c8432b;
+  --flavour-vinegar: #4f7d1f;
+  --flavour-mustard: #a87400;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --surface: #1c1f21;
+  --surface-hover: #24282b;
+  --surface-selected: #2c3134;
+  --surface-pressed: #383e42;
+  --text: #f0f2f3;
+  --text-muted: #a3adb2;
+  --line: #353b3f;
+  --focus: #f0f2f3;
+
+  --flavour-sea-salt: #55b4e3;
+  --flavour-paprika: #f27c61;
+  --flavour-vinegar: #9bcb62;
+  --flavour-mustard: #edbb45;
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  [data-theme] {
+    --text-muted: var(--text);
+    --line: var(--text);
+  }
+}
+
+/* Type scale. Declared on [data-text-scale] too, so a subtree can be scaled on its own. */
+:root,
+[data-text-scale] {
+  --text-scale: 1;
+  --type-body: calc(13px * var(--text-scale));
+  /* Monospace faces run large, so code is set 1px smaller to look the same size. */
+  --type-mono: calc(12px * var(--text-scale));
+  --type-meta: calc(11px * var(--text-scale));
+  --type-code: calc(28px * var(--text-scale));
+  --leading-body: calc(18px * var(--text-scale));
+  --leading-meta: calc(14px * var(--text-scale));
+}
+
+[data-text-scale='2'] {
+  --text-scale: 2;
+}
+
+:root {
+  --font-ui:
+    -apple-system, 'Segoe UI Variable Text', 'Segoe UI', system-ui, 'Nirmala UI', sans-serif;
+  --font-code: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
+
+  /* The one corner radius: the selected row, and controls that behave like a row. */
+  --radius: 8px;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.6, 0, 0.9, 0.4);
+  --panel-open: 120ms;
+  --panel-close: 80ms;
+  --arrive: 220ms;
+}
+
+[data-flavour='sea-salt'] {
+  --flavour: var(--flavour-sea-salt);
+}
+[data-flavour='paprika'] {
+  --flavour: var(--flavour-paprika);
+}
+[data-flavour='vinegar'] {
+  --flavour: var(--flavour-vinegar);
+}
+[data-flavour='mustard'] {
+  --flavour: var(--flavour-mustard);
+}

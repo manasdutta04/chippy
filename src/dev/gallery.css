@@ -1,0 +1,90 @@
+/* Development only. The backdrops stand in for a desktop behind the panel. */
+
+.gallery {
+  padding: 24px;
+}
+
+.gallery > section > h2 {
+  margin: 32px 0 12px;
+}
+
+.specimens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.gallery figure {
+  margin: 0;
+}
+
+.gallery figcaption {
+  margin-bottom: 8px;
+  color: var(--text-muted);
+}
+
+.gallery figure .backdrop {
+  display: inline-block;
+  vertical-align: top;
+}
+
+.backdrop {
+  --backdrop: #c3cbcf;
+  --window-line: rgb(0 0 0 / 14%);
+  --window-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+
+  padding: 24px;
+  background: var(--backdrop);
+  color: var(--text);
+}
+
+.backdrop[data-theme='dark'] {
+  --backdrop: #0c0e0f;
+  --window-line: rgb(255 255 255 / 12%);
+  --window-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+}
+
+/* The OS draws this part in the real app. */
+.window {
+  width: 360px;
+  overflow: hidden;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px var(--window-line),
+    var(--window-shadow);
+}
+
+.window[data-platform='macos'] {
+  border-radius: 10px;
+}
+
+.window-settings {
+  width: 560px;
+}
+
+.playground {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.playground-stage {
+  min-height: 460px;
+  width: 360px;
+}
+
+.controls {
+  width: 360px;
+}
+
+.controls div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.controls button {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+}

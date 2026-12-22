@@ -1,0 +1,174 @@
+.pairing-header {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px;
+}
+
+.pairing {
+  padding: 4px 16px 16px;
+  overflow-y: auto;
+}
+
+.pairing p {
+  text-wrap: pretty;
+}
+
+.pairing strong {
+  font-weight: 600;
+}
+
+/* The code is the one piece of large type: it is read across a desk, not on this screen. */
+
+.code {
+  display: flex;
+  gap: 16px;
+  margin: 12px 0 4px;
+  font-size: var(--type-code);
+  font-weight: 600;
+  line-height: calc(var(--type-code) * 1.25);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+}
+
+.code-offer {
+  min-height: 92px;
+}
+
+.code-offer .action {
+  margin-top: 12px;
+}
+
+.nearby {
+  margin: 16px -8px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.nearby h2,
+.nearby p {
+  padding: 0 8px;
+}
+
+.nearby p {
+  margin-top: 4px;
+}
+
+.nearby-laptop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.nearby-laptop .icon {
+  color: var(--text-muted);
+}
+
+.nearby-laptop:hover {
+  background: var(--surface-selected);
+}
+
+.nearby-laptop:active {
+  background: var(--surface-pressed);
+}
+
+.pairing-other {
+  margin: 8px 0 -8px -12px;
+  text-align: left;
+}
+
+.code-input {
+  position: relative;
+  display: grid;
+  /* Two groups of three, the way the other screen shows it. */
+  grid-template-columns: repeat(3, 1fr) 8px repeat(3, 1fr);
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+/* The real field sits on top, invisible. The digits below show its value and its caret. */
+.code-input input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  opacity: 0;
+}
+
+.code-digit {
+  display: grid;
+  place-items: center;
+  height: calc(44px * var(--text-scale));
+  border-bottom: 1px solid var(--text-muted);
+  font-size: var(--type-code);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-digit:nth-of-type(4) {
+  grid-column: 5;
+}
+
+.code-input input:focus ~ .code-digit[data-next] {
+  border-bottom: 2px solid var(--focus);
+}
+
+.pairing-result {
+  min-height: calc(var(--leading-body) * 2);
+}
+
+.invitation + .invitation {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.invitation p {
+  margin-top: 4px;
+}
+
+.invitation > .action,
+.invitation-row {
+  margin-top: 12px;
+}
+
+.invitation-row {
+  display: flex;
+  gap: 8px;
+}
+
+.invitation-row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.paired {
+  padding-top: 16px;
+}
+
+.paired p {
+  margin-top: 4px;
+}
+
+.paired .flavour-bar::before {
+  transform-origin: top;
+  animation: flavour-arrive 220ms var(--ease-out) backwards;
+}
+
+.paired li + li .flavour-bar::before {
+  animation-delay: 120ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paired .flavour-bar::before {
+    animation: none;
+  }
+}
