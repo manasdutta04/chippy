@@ -21,7 +21,7 @@ Pages in development: `/` is the panel, `/settings.html` is the settings window 
 
 ## Where things are
 
-The tray app syncs text (M1). The UI is finished but not connected to it: it runs against a mock of `Core` in `src/core/types.ts`, the contract the Rust side implements in M4.
+The tray app syncs text (M1) and pairs with a code. Its only window is "Add a laptop", which uses `PairingCore` in `src/core/types.ts`. The panel and settings are finished but not connected: they run against a mock of the full `Core`.
 
 ```
 crates/chippy-core/       which clip wins, history, echoes; no OS or network code
@@ -32,7 +32,7 @@ src-tauri/                tray app
 
 src/core/      contract with the core, formatting, clock, theme
 src/panel/     the panel: chips, notices, keyboard, full text
-src/pairing/   pairing screens, shown inside the panel
+src/pairing/   pairing screens, shown inside the panel or in their own window
 src/settings/  settings window
 src/ui/        icons, flavour bar, shared controls
 src/styles/    design tokens and base styles
@@ -48,6 +48,8 @@ src/dev/       mock core, scenarios and gallery; never shipped
 - The UI holds previews and IDs only. It asks for full text with `readClip` and drops it when the preview closes. Secrets have no preview at all.
 - Colours come from `src/styles/tokens.css`. A test fails if a component has a raw colour or a pair misses AA contrast.
 - Flavours only ever mark which laptop something belongs to, always next to its name.
+- A window can only call commands listed in `src-tauri/build.rs` and allowed in `src-tauri/capabilities/`.
+- `PairingState` in TypeScript and `View` in `src-tauri/src/pairing.rs` must match. So must the code alphabet in `pairing-code.ts` and `code.rs`.
 - New visual states get a scenario in `src/dev/scenarios.ts` and an entry in the gallery.
 - UI text is plain, short, sentence case. Never "peer", "node" or "relay".
 

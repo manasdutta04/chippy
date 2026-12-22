@@ -1,6 +1,6 @@
 # Testing
 
-`npm run check` covers the UI and `npm run check:core` covers the Rust code. One test needs a network that allows mDNS, so it is run by hand:
+`npm run check` covers the UI and `npm run check:core` covers the Rust code. Two tests need a network that allows mDNS, so they are run by hand:
 
 ```
 cargo test -p chippy-net --lib -- --ignored
@@ -16,6 +16,9 @@ On one Windows 11 laptop:
 - Laptops finding each other with no relay or address service
 - The release app idle for a minute: 0.3% of one core, 40 MB. Installer 6 MB
 - The installed app, worked through its real tray menu, with a test program on the same laptop standing in for the other one: pairing, text both ways, 1 MB of text, private content held back, a clip missed while the other was offline, quit and restart, and unpairing
+- "Add a laptop" in the installed app, with the same stand-in and real mDNS: showing a code and typing one, wrong codes, the third wrong try, a used code, an expired code, closing the window, copied and pasted invitations, a clip each way after pairing, unpairing, and starting Chippy twice. The window opens in about half a second and the other laptop's name appears in it in under 0.2 s
+- Memory with that window open: 360 MB in 7 processes, 154 MB of it not shared. After it closes: 39 MB, as before
+- Installing over an older version after quitting it
 
 These all ran on one machine. Sync between two laptops has not been tested.
 
@@ -25,7 +28,9 @@ UI with a mock core, in Chromium on Windows: every gallery state in light or dar
 
 ## M1 on two laptops
 
-- [ ] Pair, then copy text both ways
+- [ ] Choose "Add a laptop" on both. Each should list the other
+- [ ] Pair with a code, then copy text both ways
+- [ ] Unpair, then pair again with an invitation
 - [ ] Sleep each laptop for a minute, wake it, copy
 - [ ] Move one laptop to another Wi-Fi network and back
 - [ ] Router with its internet unplugged
@@ -35,7 +40,8 @@ UI with a mock core, in Chromium on Windows: every gallery state in light or dar
 ## Needs testing on Windows
 
 - The tray icon and menu by hand. The test above sent them messages instead of clicking
-- Upgrading and uninstalling
+- Installing while Chippy is running, and uninstalling
+- "Add a laptop" in the light theme, and at display scaling other than 125%
 - Real sleep, Wi-Fi changes and the firewall question
 - The panel in a real window: position, focus, Mica or Acrylic behind it, 100%, 150% and 200% display scaling
 - High contrast themes, Narrator, and the system text size setting
@@ -44,6 +50,7 @@ UI with a mock core, in Chromium on Windows: every gallery state in light or dar
 ## Needs testing on macOS
 
 - The app. It has never been opened on a Mac, and the clipboard code has only been compiled.
+- "Add a laptop": the window, its focus, and finding laptops nearby
 - M1: clipboard permission, local network permission, Keychain prompts, polling while in the background, waking from sleep
 - UI: WebKit, SF Pro, vibrancy and VoiceOver
 

@@ -2,6 +2,23 @@
 
 Newest first. Each entry says what was chosen and why.
 
+## 2026-12-22: Code pairing before M2
+
+The owner asked for codes in the app now, ahead of their place in M4. Still M4: the first launch screen, permission guidance and settings.
+
+- **`spake2` 0.4 from RustCrypto checks the code**, as the brief suggests. It is the most used library for this, and nothing is reported against it. It has not been audited, so it belongs in the security review before a public release. `pake-cpace` is maintained but used far less, and `opaque-ke` is made for logging in to servers.
+- **Its curve library is an older version (4.1.3) than the one iroh uses.** RUSTSEC-2026-0620 covers that version, but only the AVX-512 code in builds with nightly Rust. Chippy is built with stable.
+- **`hkdf` and `sha2` make the two proofs.** `spake2` leaves that step to the app. iroh already brings both.
+- **Proofs differ by side**, so a laptop cannot pass by repeating the one it was sent.
+- **A laptop's name is announced only while its code is showing.** Announcing it all the time would tell every café network whose laptop it is. So "Add a laptop" has to be open on both laptops, and the window says so.
+- **Closing the window ends the code.** An invitation keeps working for its 10 minutes, because people close the window to go and send it.
+- **The window comes back when someone uses an invitation**, without taking the focus. That laptop now gets everything copied here, so whoever is here should see it.
+- **A small window of its own, for now.** The panel is M3. The screens are the same ones, so they move into it later. Until flavours exist in the app, the last screen leaves them out.
+- **The window can call six commands and nothing else.** They are listed in `build.rs` and `capabilities/pairing.json`. It loads nothing from the internet.
+- **The window is closed, not hidden, when done.** It costs over 100 MB while open and nothing after.
+- **`@tauri-apps/api`** is Tauri's own package for calling the Rust side.
+- **Starting Chippy again opens the window if nothing is paired.** Windows 11 hides new tray icons, so people will look for it in the Start menu.
+
 ## 2026-12-22: Pairing codes are 7 letters and digits
 
 The owner changed this from 6 digits, and the brief is updated to match. It raises the number of possible codes from one million to about 24 billion.
@@ -10,7 +27,6 @@ The owner changed this from 6 digits, and the brief is updated to match. It rais
 - **Every code has at least one letter and one digit.**
 - **It is shown in two groups**, such as `K7M 4QXP`. With large text it stops growing at 36 px, where seven wide letters fill the panel.
 - The other rules stay: a code lasts 2 minutes, works once and is cancelled after 3 wrong tries. It still needs a password-authenticated key exchange, because 24 billion is few enough to try by computer.
-- M1 still uses its long ticket. Codes arrive with the pairing screens.
 
 ## 2026-12-22: M1
 
