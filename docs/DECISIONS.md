@@ -2,6 +2,36 @@
 
 Newest first. Each entry says what was chosen and why.
 
+## 2026-12-22: M1
+
+- **Both laptops dial, and the one with the lower ID closes any spare connection.** Whichever wakes first reconnects, with no server to coordinate.
+- **Each clip is acknowledged.** Clips without an acknowledgement are sent again after a reconnect, newest first, so the clipboard is written once.
+- **Copies within 100 ms are ordered by cause, not age.** Each clip carries a counter that is higher than any its laptop had seen. A test showed that a quick reply could otherwise lose to the clip it replied to.
+- **A received clip is dropped if something was copied here after it was chosen**, checked while Chippy holds the clipboard. This closes a gap of a few milliseconds.
+- **No content hash**, although the brief lists one. Chippy compares the text itself, which is exact, and there is no hash to leak.
+- **Discovery restarts when the network changes.** The mDNS library stays on the network it started on.
+- **Router port mapping is off.** iroh asks the router to open a port by default. Hole punching and relays do the job without that.
+- **Tickets are never synced** and are kept out of clipboard histories. They hold a random 256-bit secret, work once and last 10 minutes.
+- **A fourth crate, `chippy-sync`.** It joins clipboard and network. Kept out of `src-tauri` so it can be tested without Tauri.
+- **A log file** in the app's log folder, replaced on each start, to help with testing on two laptops. It has event names and delays only.
+
+## 2026-12-22: Rust dependencies
+
+| Crate                                        | Why                                                                                                       |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| tauri, tauri-build                           | App shell, from the brief                                                                                 |
+| tauri-plugin-single-instance                 | Two copies would fight over the clipboard                                                                 |
+| tauri-plugin-dialog                          | Answers after a menu click. Goes when the panel arrives in M4                                             |
+| iroh, iroh-mdns-address-lookup, iroh-tickets | Connections, local discovery and ticket encoding                                                          |
+| keyring                                      | Keychain and Credential Manager                                                                           |
+| tokio, n0-future                             | iroh runs on them                                                                                         |
+| windows-sys, objc2 and its framework crates  | Direct clipboard access. The general clipboard crates cannot set or read the privacy markers Chippy needs |
+| libc                                         | A clock that counts through sleep on macOS                                                                |
+| rand, subtle                                 | Ticket secret, and comparing it in constant time                                                          |
+| serde, serde_json, postcard                  | The list of paired laptops, and tickets                                                                   |
+| thiserror, tracing, tracing-subscriber       | Errors and the log                                                                                        |
+| proptest (tests only)                        | Random scenarios and hostile input                                                                        |
+
 ## 2026-12-22: UI before M1
 
 The brief starts with sync (M1). The owner asked to start with the UI, so the panel, pairing screens and settings were built first against a mock core. `Core` in `src/core/types.ts` is the contract M1 implements. The main risk is unchanged and still untested: clipboard access, pasting into the previous app, and the network.
