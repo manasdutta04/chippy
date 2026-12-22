@@ -5,8 +5,10 @@
 
 mod clip;
 mod engine;
+mod look;
 mod rules;
 
 pub use clip::{Body, Clip, ClipId, LaptopId, MAX_TEXT_BYTES, Time};
 pub use engine::{Action, Engine, HISTORY_LIMIT, LocalChange};
+pub use look::{Kind, Look};
 pub use rules::{App, Rules, clean_name};

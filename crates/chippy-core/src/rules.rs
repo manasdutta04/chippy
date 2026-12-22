@@ -4,6 +4,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::look::is_invisible;
+
 /// Ignored until the user says otherwise, because not all of them mark what they copy as
 /// private. Windows apps go by file name and Mac apps by bundle ID. Checked against the package
 /// lists of Scoop and Homebrew, except those marked with a star.
@@ -48,10 +50,9 @@ const MAX_NAME_CHARS: usize = 40;
 /// Text from elsewhere that is safe to show as a name: one line, no invisible direction
 /// changes, not too long. Empty if nothing is left.
 pub fn clean_name(name: &str) -> String {
-    let is_direction = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let name: String = name
         .chars()
-        .filter(|&c| !c.is_control() && !is_direction(c))
+        .filter(|&c| !is_invisible(c))
         .take(MAX_NAME_CHARS)
         .collect();
     name.trim().to_owned()
