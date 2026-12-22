@@ -223,16 +223,18 @@ fn a_late_clip_does_not_replace_a_newer_local_copy() {
 }
 
 #[test]
-fn private_content_is_not_sent_and_not_replaced_by_something_older() {
-    let mut world = World::new(500);
-    world.copy(B, "older");
-    world.advance(300);
-    let now = world.clock(A);
-    let actions = world.laptop(A).engine.local_change(now, LocalChange::Other);
-    assert!(actions.is_empty());
-    let writes = world.writes;
-    world.advance(2_000);
-    assert_eq!(world.writes, writes);
+fn what_stays_here_is_not_sent_and_not_replaced_by_something_older() {
+    for change in [LocalChange::Other, LocalChange::TooLarge] {
+        let mut world = World::new(500);
+        world.copy(B, "older");
+        world.advance(300);
+        let now = world.clock(A);
+        let actions = world.laptop(A).engine.local_change(now, change);
+        assert!(actions.is_empty());
+        let writes = world.writes;
+        world.advance(2_000);
+        assert_eq!(world.writes, writes);
+    }
 }
 
 #[test]

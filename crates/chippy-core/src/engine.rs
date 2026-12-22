@@ -25,8 +25,10 @@ const SEEN_LIMIT: usize = 1024;
 #[derive(Clone, Debug)]
 pub enum LocalChange {
     Copied(Body),
-    /// Content Chippy leaves alone: private, too large, or not text. It still counts as the
-    /// user's newest copy, so nothing older may replace it.
+    /// Text over the limit, which stays on this laptop.
+    TooLarge,
+    /// Content Chippy leaves alone: private, copied while paused, or not text. Like
+    /// `TooLarge` it still counts as the user's newest copy, so nothing older may replace it.
     Other,
 }
 
@@ -97,7 +99,7 @@ impl Engine {
     pub fn local_change(&mut self, now: Time, change: LocalChange) -> Vec<Action> {
         let body = match change {
             LocalChange::Copied(body) if fits(&body) => body,
-            LocalChange::Copied(_) | LocalChange::Other => {
+            LocalChange::Copied(_) | LocalChange::TooLarge | LocalChange::Other => {
                 self.current = Some(Current {
                     clip: None,
                     copied_at: now,

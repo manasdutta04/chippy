@@ -16,7 +16,6 @@ pub const VERSION: u16 = 1;
 const CLIP_HEADER: usize = 8 + 8 + 8 + 8 + 1;
 const MAX_PAYLOAD: usize = MAX_TEXT_BYTES + CLIP_HEADER;
 const MAX_NAME_BYTES: usize = 256;
-const MAX_NAME_CHARS: usize = 40;
 
 const HELLO: u8 = 1;
 const CLIP: u8 = 2;
@@ -222,19 +221,13 @@ fn decode_name(bytes: &[u8]) -> Result<String, WireError> {
     Ok(clean_name(name))
 }
 
-/// A name that is safe to show: one line, no invisible direction changes, not too long.
+/// The name of another laptop, made safe to show.
 pub fn clean_name(name: &str) -> String {
-    let is_direction = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let name: String = name
-        .chars()
-        .filter(|&c| !c.is_control() && !is_direction(c))
-        .take(MAX_NAME_CHARS)
-        .collect();
-    let name = name.trim();
+    let name = chippy_core::clean_name(name);
     if name.is_empty() {
         "Laptop".to_owned()
     } else {
-        name.to_owned()
+        name
     }
 }
 
@@ -362,13 +355,82 @@ mod tests {
     fn names_are_made_safe_to_show() {
         assert_eq!(clean_name("  Mac\nBook\u{202e} "), "MacBook");
         assert_eq!(clean_name("\u{7}"), "Laptop");
-        assert_eq!(clean_name(&"é".repeat(200)).chars().count(), 40);
+    }
+
+    /// A real message, so that damage to it reaches further than random bytes would.
+    fn message() -> impl Strategy<Value = Message> {
+        let id =
+            (any::<u64>(), any::<u64>()).prop_map(|(session, number)| ClipId { session, number });
+        let clip = (id.clone(), any::<u32>(), any::<u64>(), ".{0,40}");
+        prop_oneof![
+            (any::<u16>(), ".{0,60}").prop_map(|(version, name)| Message::Hello { version, name }),
+            clip.prop_map(|(id, age, order, text)| Message::Clip {
+                id,
+                age: Duration::from_millis(age.into()),
+                order,
+                body: Some(Body::Text(text.into())),
+            }),
+            id.prop_map(Message::Ack),
+            (any::<[u8; 16]>(), ".{0,60}").prop_map(|(secret, name)| Message::Pair {
+                secret: Secret(secret),
+                name,
+            }),
+            ".{0,60}".prop_map(|name| Message::Paired { name }),
+            prop::collection::vec(any::<u8>(), EXCHANGE_BYTES).prop_map(Message::Exchange),
+            (any::<[u8; 32]>(), ".{0,60}").prop_map(|(proof, name)| Message::Confirm {
+                proof: Secret(proof),
+                name,
+            }),
+        ]
+    }
+
+    /// Whatever the parser lets through is within the limits and safe to pass on.
+    fn is_acceptable(kind: u8, payload: &[u8]) -> bool {
+        match Message::decode(kind, payload) {
+            Err(_) | Ok(None) => true,
+            Ok(Some(message)) => {
+                let is_small = match &message {
+                    Message::Hello { name, .. }
+                    | Message::Pair { name, .. }
+                    | Message::Paired { name }
+                    | Message::Confirm { name, .. } => clean_name(name) == *name,
+                    // A kind of clip from a newer version, which this one never sends.
+                    Message::Clip { body: None, .. } => return true,
+                    Message::Clip {
+                        body: Some(Body::Text(text)),
+                        ..
+                    } => text.len() <= MAX_TEXT_BYTES,
+                    Message::Ack(_) | Message::Exchange(_) => true,
+                };
+                is_small && round_trip(&message) == message
+            }
+        }
     }
 
     proptest! {
         #[test]
-        fn no_input_makes_the_parser_panic(kind in 0..10u8, payload in prop::collection::vec(any::<u8>(), 0..400)) {
-            let _ = Message::decode(kind, &payload);
+        fn random_input_does_no_harm(kind in 0..10u8, payload in prop::collection::vec(any::<u8>(), 0..400)) {
+            prop_assert!(is_acceptable(kind, &payload));
+        }
+
+        #[test]
+        fn damaged_messages_do_no_harm(
+            message in message(),
+            kind in prop::option::of(0..10u8),
+            damage in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4),
+            cut in prop::option::of(any::<prop::sample::Index>()),
+            extra in prop::collection::vec(any::<u8>(), 0..8),
+        ) {
+            let mut frame = message.encode();
+            for (place, value) in damage {
+                let place = place.index(frame.len());
+                frame[place] = value;
+            }
+            if let Some(cut) = cut {
+                frame.truncate(5 + cut.index(frame.len() - 4));
+            }
+            frame.extend(extra);
+            prop_assert!(is_acceptable(kind.unwrap_or(frame[0]), &frame[5..]));
         }
 
         #[test]
