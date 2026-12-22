@@ -1,0 +1,25 @@
+[package]
+name = "chippy-sync"
+description = "Joins this laptop's clipboard to the paired laptops."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+chippy-clipboard.workspace = true
+chippy-core.workspace = true
+chippy-net.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+tokio.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_StationsAndDesktops",
+] }
+
+[lints]
+workspace = true

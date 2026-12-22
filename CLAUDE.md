@@ -6,21 +6,30 @@ When two choices conflict, prefer in this order: privacy, reliability, speed, po
 
 ## Commands
 
-| Command          | What it does                                 |
-| ---------------- | -------------------------------------------- |
-| `npm install`    | Install the UI toolchain                     |
-| `npm run dev`    | UI with a mock core at http://localhost:5173 |
-| `npm run check`  | Everything that must pass before a commit    |
-| `npm test`       | UI tests only                                |
-| `npm run format` | Format all files                             |
+| Command                                 | What it does                                             |
+| --------------------------------------- | -------------------------------------------------------- |
+| `npm install`                           | Install the UI toolchain                                 |
+| `npm run dev`                           | UI with a mock core at http://localhost:5173             |
+| `npm run check`                         | UI checks. Must pass before a commit                     |
+| `npm run check:core`                    | Rust format, clippy and tests. Must pass before a commit |
+| `npm run tauri dev`                     | The tray app                                             |
+| `npm run tauri build -- --bundles nsis` | The Windows installer                                    |
+| `npm test`                              | UI tests only                                            |
+| `npm run format`                        | Format all files                                         |
 
 Pages in development: `/` is the panel, `/settings.html` is the settings window and `/gallery.html` shows every state in both themes. The gallery takes `?only=offline,paused&theme=dark` for screenshots.
 
 ## Where things are
 
-There is no Rust code yet. The UI is built first against `Core` in `src/core/types.ts`, the contract the Rust core will implement.
+The tray app syncs text (M1). The UI is finished but not connected to it: it runs against a mock of `Core` in `src/core/types.ts`, the contract the Rust side implements in M4.
 
 ```
+crates/chippy-core/       which clip wins, history, echoes; no OS or network code
+crates/chippy-clipboard/  watches and writes the clipboard on macOS and Windows
+crates/chippy-net/        connections, wire format, pairing
+crates/chippy-sync/       joins clipboard and network
+src-tauri/                tray app
+
 src/core/      contract with the core, formatting, clock, theme
 src/panel/     the panel: chips, notices, keyboard, full text
 src/pairing/   pairing screens, shown inside the panel
@@ -32,6 +41,10 @@ src/dev/       mock core, scenarios and gallery; never shipped
 
 ## Conventions
 
+- Tests must never touch the clipboard of the person running them. Use `station::leave_the_users_clipboard()` on Windows.
+- Time in the core is `clock::now()`, which counts through sleep. `Instant` does not on macOS.
+- Changing the wire format means changing `docs/PROTOCOL.md` too.
+- The log says what happened, never content, names, addresses or keys. Only Chippy's own crates are logged.
 - The UI holds previews and IDs only. It asks for full text with `readClip` and drops it when the preview closes. Secrets have no preview at all.
 - Colours come from `src/styles/tokens.css`. A test fails if a component has a raw colour or a pair misses AA contrast.
 - Flavours only ever mark which laptop something belongs to, always next to its name.
