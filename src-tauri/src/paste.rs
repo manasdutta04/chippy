@@ -35,7 +35,7 @@ mod elsewhere {
         None
     }
 
-    pub fn shortcut_types_a_character() -> bool {
+    pub fn types_a_character(_key: u16, _with_shift: bool) -> bool {
         false
     }
 }
@@ -322,17 +322,22 @@ mod windows {
         unsafe { SendInput(4, keys.as_ptr(), size) == 4 }
     }
 
-    /// Whether Ctrl+Alt+V types something on one of the user's keyboard layouts. On many
-    /// layouts the right Alt key counts as Ctrl+Alt and reaches a third character on each
-    /// key. A shortcut on such a key would make that character impossible to type.
-    pub fn shortcut_types_a_character() -> bool {
+    /// Whether Ctrl+Alt with this key types something on one of the user's keyboard
+    /// layouts. On many layouts the right Alt key counts as Ctrl+Alt and reaches a third
+    /// character on each key. A shortcut on such a key would make that character impossible
+    /// to type. `key` is the number Windows gives the key.
+    pub fn types_a_character(key: u16, with_shift: bool) -> bool {
         let mut layouts: [HKL; 32] = [ptr::null_mut(); 32];
         // SAFETY: the buffer holds as many layouts as it is said to.
         let count = unsafe { GetKeyboardLayoutList(32, layouts.as_mut_ptr()) };
         let count = usize::try_from(count).unwrap_or(0).min(layouts.len());
+        let mut held = vec![VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU];
+        if with_shift {
+            held.push(VK_SHIFT);
+        }
         layouts[..count]
             .iter()
-            .any(|layout| types(*layout, VK_V, &[VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU]))
+            .any(|layout| types(*layout, key, &held))
     }
 
     /// Whether the key gives a character, or starts an accent, with these keys held down.
@@ -378,7 +383,8 @@ mod windows {
             );
             assert!(!types(layout, VK_SHIFT, &[]));
             // Runs over whatever layouts this computer has. The answer depends on them.
-            let _ = shortcut_types_a_character();
+            let _ = types_a_character(VK_V, false);
+            let _ = types_a_character(VK_V, true);
         }
 
         #[test]

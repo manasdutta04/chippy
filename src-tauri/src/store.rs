@@ -74,6 +74,11 @@ fn peers_path(app: &AppHandle) -> Option<PathBuf> {
     path(app, "laptops.json")
 }
 
+/// Whether a laptop was ever paired here. The list is first written then.
+pub fn has_paired_before(app: &AppHandle) -> bool {
+    peers_path(app).is_some_and(|path| path.exists())
+}
+
 pub fn load_peers(app: &AppHandle) -> Vec<Peer> {
     let peers = peers_path(app).map_or(Ok(None), |path| read(&path));
     peers.map_or_else(

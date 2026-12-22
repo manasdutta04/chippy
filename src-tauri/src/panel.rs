@@ -14,7 +14,6 @@ use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, async_runtime, ipc::Channel,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tokio::time::sleep;
 
 use crate::{
@@ -22,7 +21,9 @@ use crate::{
     pairing,
     paste::{self, Target},
     place::{Anchor, Display, MAX_HEIGHT, Rect, WIDTH},
-    privacy, quit, system, tray,
+    prefs, quit, settings,
+    shortcut::{Keys, Problem},
+    system, tray,
 };
 
 /// Also named in `capabilities/panel.json`, which lists what the window may do.
@@ -50,10 +51,8 @@ pub struct View {
     firewall_blocked: bool,
     show_too_large: bool,
     shortcut: Keys,
-    shortcut_problem: Option<ShortcutProblem>,
+    shortcut_problem: Option<Problem>,
     update: Update,
-    /// Adding a laptop has a window of its own.
-    pairing: NoPairing,
 }
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -91,36 +90,8 @@ struct Origin {
 }
 
 #[derive(Clone, PartialEq, Serialize)]
-struct Keys {
-    modifiers: [&'static str; 2],
-    code: &'static str,
-}
-
-/// Ctrl+Alt+V, which a Mac calls Control+Option+V.
-const KEYS: Keys = Keys {
-    modifiers: ["ctrl", "alt"],
-    code: "KeyV",
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum ShortcutProblem {
-    /// Another app has it.
-    InUse,
-    /// It types a character on this keyboard.
-    Types,
-}
-
-#[derive(Clone, PartialEq, Serialize)]
 struct Update {
     status: &'static str,
-}
-
-#[derive(Clone, Default, PartialEq, Serialize)]
-struct NoPairing {
-    nearby: [(); 0],
-    code: Option<()>,
-    completed: Option<()>,
 }
 
 /// The whole text of a clip, for as long as the user holds Space.
@@ -185,7 +156,8 @@ struct Shared {
     paused: bool,
     blocked: bool,
     too_large: bool,
-    shortcut_problem: Option<ShortcutProblem>,
+    shortcut: Keys,
+    shortcut_problem: Option<Problem>,
     events: Option<Channel<Event>>,
     sent: Option<View>,
     phase: Phase,
@@ -224,6 +196,7 @@ impl Shared {
             paused: false,
             blocked: false,
             too_large: false,
+            shortcut: Keys::default(),
             shortcut_problem: None,
             events: None,
             sent: None,
@@ -357,10 +330,9 @@ impl Shared {
             firewall_blocked: false,
             // With nothing paired there is nothing to sync with.
             show_too_large: self.too_large && !self.peers.is_empty() && !self.paused,
-            shortcut: KEYS,
+            shortcut: self.shortcut.clone(),
             shortcut_problem: self.shortcut_problem,
             update: Update { status: "idle" },
-            pairing: NoPairing::default(),
         }
     }
 
@@ -383,8 +355,8 @@ impl Shared {
 }
 
 impl Panel {
-    pub fn new() -> Self {
-        Panel(Mutex::new(Shared::new(system::laptop_name())))
+    pub fn new(name: String) -> Self {
+        Panel(Mutex::new(Shared::new(name)))
     }
 
     fn lock(&self) -> MutexGuard<'_, Shared> {
@@ -436,26 +408,24 @@ pub fn show_rules(app: &AppHandle, rules: &Rules) {
 /// Call once sync has started.
 pub fn ready(app: &AppHandle, me: EndpointId) {
     app.state::<Panel>().edit(|shared| shared.me = Some(me));
-    let problem = register_shortcut(app);
-    if let Some(problem) = problem {
-        tracing::warn!(?problem, "the shortcut is not available");
-    }
-    app.state::<Panel>()
-        .edit(|shared| shared.shortcut_problem = problem);
 }
 
-fn register_shortcut(app: &AppHandle) -> Option<ShortcutProblem> {
-    if paste::shortcut_types_a_character() {
-        return Some(ShortcutProblem::Types);
-    }
-    let keys = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyV);
-    let registered = app.global_shortcut().on_shortcut(keys, |app, _, event| {
-        if event.state == ShortcutState::Pressed {
-            toggle(app, Anchor::Centre);
-        }
+pub fn show_shortcut(app: &AppHandle, keys: &Keys, problem: Option<Problem>) {
+    app.state::<Panel>().edit(|shared| {
+        shared.shortcut.clone_from(keys);
+        shared.shortcut_problem = problem;
     });
-    // The system does not say more than that it refused.
-    registered.err().map(|_| ShortcutProblem::InUse)
+}
+
+/// This laptop got another name.
+pub fn set_name(app: &AppHandle, name: &str) {
+    app.state::<Panel>()
+        .edit(|shared| name.clone_into(&mut shared.name));
+}
+
+/// Whether the list has anything in it.
+pub fn has_clips(app: &AppHandle) -> bool {
+    !app.state::<Panel>().lock().entries.is_empty()
 }
 
 /// Makes the window, hidden, so that it can open at once later.
@@ -755,7 +725,7 @@ pub fn undo_remove(app: AppHandle) {
 
 #[tauri::command]
 pub fn set_paused(app: AppHandle, paused: bool) {
-    privacy::change(&app, move |rules| rules.paused = paused);
+    prefs::change_rules(&app, move |rules| rules.paused = paused);
 }
 
 #[tauri::command]
@@ -766,6 +736,11 @@ pub fn dismiss_too_large(panel: State<'_, Panel>) {
 #[tauri::command]
 pub fn add_laptop(app: AppHandle) {
     pairing::open(&app);
+}
+
+#[tauri::command]
+pub fn open_settings(app: AppHandle) {
+    settings::open(&app);
 }
 
 #[tauri::command]
@@ -810,54 +785,29 @@ mod tests {
     #[test]
     fn the_window_gets_the_shape_it_expects() {
         let (mut shared, me, other) = paired();
-        shared.shortcut_problem = Some(ShortcutProblem::InUse);
+        shared.too_large = true;
+        shared.shortcut_problem = Some(Problem::InUse);
         let has_arrived = shared.set_history(vec![
             clip(other, 2, "https://example.net/a  b"),
             clip(me, 1, "ghp_0123456789abcdefghij"),
         ]);
         assert!(has_arrived);
-        let view = serde_json::to_value(shared.view()).unwrap();
-        let copied_at = |index: usize| view["clips"][index]["copiedAt"].clone();
-        assert!(copied_at(0).as_u64().unwrap() > 1_700_000_000_000);
-        let this_laptop = if cfg!(target_os = "macos") {
-            "This Mac"
-        } else {
-            "This laptop"
-        };
-        let expected = serde_json::json!({
-            "platform": system::PLATFORM,
-            "thisLaptop": { "name": "ThinkPad", "flavour": "sea-salt" },
-            "laptops": [{
-                "id": other.to_string(),
-                "name": "MacBook",
-                "flavour": "paprika",
-                "connection": "connected",
-            }],
-            "clips": [
-                {
-                    "id": "1",
-                    "kind": "text",
-                    "preview": "https://example.net/a b",
-                    "origin": { "name": "MacBook", "flavour": "paprika", "isThisLaptop": false },
-                    "copiedAt": copied_at(0),
-                },
-                {
-                    "id": "2",
-                    "kind": "secret",
-                    "preview": null,
-                    "origin": { "name": this_laptop, "flavour": "sea-salt", "isThisLaptop": true },
-                    "copiedAt": copied_at(1),
-                },
-            ],
-            "paused": false,
-            "clipboardBlocked": false,
-            "firewallBlocked": false,
-            "showTooLarge": false,
-            "shortcut": { "modifiers": ["ctrl", "alt"], "code": "KeyV" },
-            "shortcutProblem": "in-use",
-            "update": { "status": "idle" },
-            "pairing": { "nearby": [], "code": null, "completed": null },
-        });
+        let mut view = serde_json::to_value(shared.view()).unwrap();
+        // What differs from run to run, or from one system to the other, is made the same.
+        assert_eq!(view["laptops"][0]["id"], other.to_string());
+        view["laptops"][0]["id"] = "abc".into();
+        for clip in view["clips"].as_array_mut().unwrap() {
+            assert!(clip["copiedAt"].as_u64().unwrap() > 1_700_000_000_000);
+            clip["copiedAt"] = 0.into();
+        }
+        assert_eq!(view["platform"], system::PLATFORM);
+        view["platform"] = "windows".into();
+        let mine = &mut view["clips"][1]["origin"]["name"];
+        assert!(*mine == "This laptop" || *mine == "This Mac");
+        *mine = "This laptop".into();
+        // The UI's own tests draw the panel from the same file.
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../shapes/panel.json")).unwrap();
         assert_eq!(view, expected);
 
         let events = [

@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "What the settings window may do. Nothing from Tauri itself.",
+  "windows": ["settings"],
+  "permissions": [
+    "allow-watch-settings",
+    "allow-close-settings",
+    "allow-rename-laptop",
+    "allow-set-flavour",
+    "allow-remove-laptop",
+    "allow-set-shortcut",
+    "allow-open-apps",
+    "allow-ignore-app",
+    "allow-clear-history",
+    "allow-set-start-at-login",
+    "allow-set-theme"
+  ]
+}

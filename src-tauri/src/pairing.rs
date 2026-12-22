@@ -15,6 +15,7 @@ use tauri::{
 
 use crate::{
     flavours::{self, Flavour, Flavours},
+    shortcut::Keys,
     system,
 };
 
@@ -29,6 +30,9 @@ pub struct View {
     this_laptop: Named,
     laptops: Vec<Laptop>,
     pairing: Progress,
+    /// The keys that open the panel, unless they do not work.
+    opens_with: Option<Keys>,
+    starts_at_login: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -93,6 +97,8 @@ impl View {
             },
             laptops: Vec::new(),
             pairing: Progress::default(),
+            opens_with: None,
+            starts_at_login: false,
         }
     }
 
@@ -137,9 +143,9 @@ struct Shared {
 }
 
 impl Pairing {
-    pub fn new() -> Self {
+    pub fn new(name: String) -> Self {
         Pairing(Mutex::new(Shared {
-            view: View::new(system::laptop_name()),
+            view: View::new(name),
             changes: None,
         }))
     }
@@ -176,6 +182,22 @@ pub fn update(app: &AppHandle, status: &Status) {
     if matches!(status, Status::Paired(_)) {
         show_window(app, false);
     }
+}
+
+/// This laptop got another name.
+pub fn set_name(app: &AppHandle, name: &str) {
+    app.state::<Pairing>()
+        .edit(|shared| name.clone_into(&mut shared.view.this_laptop.name));
+}
+
+pub fn show_shortcut(app: &AppHandle, keys: Option<Keys>) {
+    app.state::<Pairing>()
+        .edit(|shared| shared.view.opens_with = keys);
+}
+
+pub fn show_start(app: &AppHandle, starts_at_login: bool) {
+    app.state::<Pairing>()
+        .edit(|shared| shared.view.starts_at_login = starts_at_login);
 }
 
 /// The code stops working as soon as nobody can see it.
@@ -386,7 +408,7 @@ mod tests {
         view.apply(&Status::Nearby(vec![other.clone()]), &flavours);
         view.apply(&Status::CodeLocked, &flavours);
         let laptop = serde_json::json!({ "id": other.id.to_string(), "name": "MacBook" });
-        let mut expected = serde_json::json!({
+        let expected = serde_json::json!({
             "platform": system::PLATFORM,
             "thisLaptop": { "name": "ThinkPad", "flavour": "sea-salt" },
             "laptops": [],
@@ -395,6 +417,8 @@ mod tests {
                 "code": { "text": "K7M4QXP", "expiresAt": 5, "locked": true },
                 "completed": null,
             },
+            "opensWith": null,
+            "startsAtLogin": false,
         });
         assert_eq!(serde_json::to_value(&view).unwrap(), expected);
         assert!(!format!("{view:?}").contains("K7M4QXP"));
@@ -403,13 +427,20 @@ mod tests {
         let reach = Reach::Direct;
         let peer = other.clone();
         view.apply(&Status::Peers(vec![PeerStatus { peer, reach }]), &flavours);
-        expected["pairing"]["code"] = serde_json::Value::Null;
-        expected["pairing"]["completed"] = other.id.to_string().into();
-        let name = "MacBook";
-        let flavour = serde_json::to_value(flavours.of(other.id)).unwrap();
-        expected["laptops"] =
-            serde_json::json!([{ "id": other.id.to_string(), "name": name, "flavour": flavour }]);
-        assert_eq!(serde_json::to_value(&view).unwrap(), expected);
+        view.opens_with = Some(Keys::default());
+        view.starts_at_login = true;
+        let mut view = serde_json::to_value(&view).unwrap();
+        // What differs from run to run, or from one system to the other, is made the same.
+        assert_eq!(view["laptops"][0]["id"], other.id.to_string());
+        assert_eq!(view["pairing"]["completed"], other.id.to_string());
+        view["laptops"][0]["id"] = "abc".into();
+        view["pairing"]["nearby"][0]["id"] = "abc".into();
+        view["pairing"]["completed"] = "abc".into();
+        view["platform"] = "windows".into();
+        // The UI's own tests draw the window from the same file.
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../shapes/pairing.json")).unwrap();
+        assert_eq!(view, expected);
     }
 
     #[test]

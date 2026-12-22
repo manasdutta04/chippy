@@ -34,6 +34,8 @@ const ORDER: [Flavour; 4] = [
 pub struct Flavours {
     /// `None` until this laptop is paired.
     mine: Option<Flavour>,
+    /// The user chose this laptop's flavour, so it is not worked out again.
+    is_chosen: bool,
     laptops: BTreeMap<String, Flavour>,
 }
 
@@ -57,7 +59,8 @@ impl Flavours {
             paired.iter().map(|id| (id.to_string(), *id)).collect();
         self.laptops
             .retain(|known, _| paired.iter().any(|(id, _)| id == known));
-        if paired.is_empty() {
+        // With nothing paired the next pairing starts afresh, unless the user chose.
+        if paired.is_empty() && !self.is_chosen {
             self.mine = None;
         }
         for (name, id) in paired {
@@ -78,6 +81,18 @@ impl Flavours {
                 }
             };
             self.laptops.insert(name, flavour);
+        }
+    }
+
+    fn choose(&mut self, id: Option<EndpointId>, flavour: Flavour) {
+        match id {
+            None => {
+                self.mine = Some(flavour);
+                self.is_chosen = true;
+            }
+            Some(id) => {
+                self.laptops.insert(id.to_string(), flavour);
+            }
         }
     }
 
@@ -108,6 +123,22 @@ pub fn get(app: &AppHandle) -> Flavours {
         .clone()
 }
 
+/// The user chose a colour, for this laptop or for another one. Only this laptop shows it.
+pub fn set(app: &AppHandle, id: Option<EndpointId>, flavour: Flavour) {
+    let saved = app.state::<Saved>();
+    let mut flavours = saved.0.lock().unwrap_or_else(PoisonError::into_inner);
+    flavours.choose(id, flavour);
+    save(app, &flavours);
+}
+
+fn save(app: &AppHandle, flavours: &Flavours) {
+    if let Some(path) = store::path(app, "flavours.json")
+        && let Err(error) = store::write(&path, flavours)
+    {
+        tracing::error!(%error, "could not save the flavours");
+    }
+}
+
 /// Call when the paired laptops change, before anything shows them.
 pub fn update(app: &AppHandle, me: EndpointId, peers: &[PeerStatus]) {
     let saved = app.state::<Saved>();
@@ -115,13 +146,8 @@ pub fn update(app: &AppHandle, me: EndpointId, peers: &[PeerStatus]) {
     let before = flavours.clone();
     let paired: Vec<EndpointId> = peers.iter().map(|status| status.peer.id).collect();
     flavours.assign(me, &paired);
-    if *flavours == before {
-        return;
-    }
-    if let Some(path) = store::path(app, "flavours.json")
-        && let Err(error) = store::write(&path, &*flavours)
-    {
-        tracing::error!(%error, "could not save the flavours");
+    if *flavours != before {
+        save(app, &flavours);
     }
 }
 
@@ -174,6 +200,30 @@ mod tests {
         // With nothing paired it starts again.
         flavours.assign(c, &[]);
         assert_eq!(flavours, Flavours::default());
+    }
+
+    #[test]
+    fn what_the_user_chose_stays() {
+        let [a, b, c] = ids();
+        let mut flavours = Flavours::default();
+        flavours.assign(a, &[b]);
+        flavours.choose(None, Flavour::Mustard);
+        flavours.choose(Some(b), Flavour::Vinegar);
+        flavours.assign(a, &[b, c]);
+        assert_eq!(
+            (flavours.mine(), flavours.of(b)),
+            (Flavour::Mustard, Flavour::Vinegar)
+        );
+        assert_eq!(
+            flavours.of(c),
+            Flavour::SeaSalt,
+            "the first one that is free"
+        );
+        // This laptop keeps its colour when nothing is paired. The others start afresh.
+        flavours.assign(a, &[]);
+        assert_eq!(flavours.mine(), Flavour::Mustard);
+        flavours.assign(a, &[b]);
+        assert_eq!(flavours.of(b), Flavour::SeaSalt);
     }
 
     #[test]

@@ -9,12 +9,12 @@ use std::{
 };
 
 use chippy_net::{PeerStatus, Reach};
-use chippy_sync::{App, Rules, Status, Sync};
+use chippy_sync::{App, Rules, Status};
 use tauri::{
     AppHandle, Manager, async_runtime,
     image::Image,
     include_image,
-    menu::{Menu, MenuBuilder, MenuEvent, MenuItemBuilder, SubmenuBuilder},
+    menu::{Menu, MenuBuilder, MenuEvent, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tokio::time::sleep;
@@ -22,13 +22,13 @@ use tokio::time::sleep;
 use crate::{
     pairing, panel,
     place::{Anchor, Rect},
-    privacy, quit, system,
+    prefs, quit, settings, system,
 };
 
 const TRAY: &str = "chippy";
 const ADD: &str = "add";
 const QUIT: &str = "quit";
-const UNPAIR: &str = "unpair:";
+const SETTINGS: &str = "settings";
 const PAUSE: &str = "pause";
 const RESUME: &str = "resume";
 const IGNORE: &str = "ignore:";
@@ -202,14 +202,7 @@ fn menu(app: &AppHandle, view: &View) -> tauri::Result<Menu<tauri::Wry>> {
     let add = MenuItemBuilder::with_id(ADD, "Add a laptop")
         .enabled(view.ready)
         .build(app)?;
-    menu = menu.separator().item(&add);
-    if !view.peers.is_empty() {
-        let mut unpair = SubmenuBuilder::new(app, "Unpair");
-        for PeerStatus { peer, .. } in &view.peers {
-            unpair = unpair.text(format!("{UNPAIR}{}", peer.id), escape(&peer.name));
-        }
-        menu = menu.item(&unpair.build()?);
-    }
+    menu = menu.separator().item(&add).text(SETTINGS, "Settings");
     menu.separator().text(QUIT, "Quit Chippy").build()
 }
 
@@ -292,14 +285,11 @@ fn on_click(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
         QUIT => quit(app),
         ADD => pairing::open(app),
-        PAUSE => privacy::change(app, |rules| rules.paused = true),
-        RESUME => privacy::change(app, |rules| rules.paused = false),
+        SETTINGS => settings::open(app),
+        PAUSE => prefs::change_rules(app, |rules| rules.paused = true),
+        RESUME => prefs::change_rules(app, |rules| rules.paused = false),
         id => {
-            if let Some(peer) = id.strip_prefix(UNPAIR) {
-                if let (Ok(peer), Some(sync)) = (peer.parse(), app.try_state::<Sync>()) {
-                    sync.remove(peer);
-                }
-            } else if let Some(id) = id.strip_prefix(IGNORE) {
+            if let Some(id) = id.strip_prefix(IGNORE) {
                 set_ignored(app, id, true);
             } else if let Some(id) = id.strip_prefix(STOP_IGNORING) {
                 set_ignored(app, id, false);
@@ -314,7 +304,7 @@ fn set_ignored(app: &AppHandle, id: &str, ignored: bool) {
     // Something may have been copied from another app while the menu was open.
     let from = view.copied_from.clone().filter(|from| from.id() == id);
     let from = from.unwrap_or_else(|| App::new(id, ""));
-    privacy::change(app, move |rules| rules.set_ignored(&from, ignored));
+    prefs::change_rules(app, move |rules| rules.set_ignored(&from, ignored));
 }
 
 #[cfg(test)]

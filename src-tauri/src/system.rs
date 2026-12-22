@@ -21,6 +21,74 @@ pub fn laptop_name() -> String {
     name.unwrap_or_default()
 }
 
+/// Whether Chippy starts when the user logs in.
+pub fn starts_at_login(app: &tauri::AppHandle) -> bool {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+/// Returns how it is afterwards.
+pub fn set_start_at_login(app: &tauri::AppHandle, enabled: bool) -> bool {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    let result = if enabled {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    };
+    if let Err(error) = result {
+        tracing::warn!(%error, "could not change starting at login");
+    }
+    starts_at_login(app)
+}
+
+/// A page of the system's own settings that Chippy can only point to.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SystemSetting {
+    Clipboard,
+    Accessibility,
+    Firewall,
+}
+
+/// Opens the page where the user can allow what Chippy needs. Chippy changes nothing there.
+#[tauri::command]
+pub fn open_system_settings(setting: SystemSetting) {
+    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    let started = {
+        // What stands in the way of finding laptops on a Mac is the permission for the local
+        // network, not a firewall.
+        let page = match setting {
+            SystemSetting::Clipboard => "Privacy",
+            SystemSetting::Accessibility => "Privacy_Accessibility",
+            SystemSetting::Firewall => "Privacy_LocalNetwork",
+        };
+        let address = format!("x-apple.systempreferences:com.apple.preference.security?{page}");
+        Command::new("/usr/bin/open").arg(address).spawn()
+    };
+    #[cfg(not(target_os = "macos"))]
+    let started = match setting {
+        SystemSetting::Firewall => {
+            // By its full path, so that nothing else called "control" can be started.
+            let folder = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+            Command::new(format!("{folder}\\System32\\control.exe"))
+                .args([
+                    "/name",
+                    "Microsoft.WindowsFirewall",
+                    "/page",
+                    "pageConfigureApps",
+                ])
+                .spawn()
+        }
+        // Windows has no setting for these.
+        SystemSetting::Clipboard | SystemSetting::Accessibility => return,
+    };
+    if let Err(error) = started {
+        tracing::warn!(%error, "could not open the system's settings");
+    }
+}
+
 /// Stops macOS from slowing Chippy down because it has no window. The Mac can still sleep.
 pub fn stay_awake() {
     #[cfg(target_os = "macos")]

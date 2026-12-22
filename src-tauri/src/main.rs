@@ -1,12 +1,16 @@
-//! The app shell: the tray icon and its menu, the panel, and a window for adding a laptop.
+//! The app shell: the tray icon and its menu, the panel, and the windows for adding a laptop
+//! and for settings.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod flavours;
+mod laptops;
 mod pairing;
 mod panel;
 mod paste;
 mod place;
-mod privacy;
+mod prefs;
+mod settings;
+mod shortcut;
 mod store;
 mod system;
 mod tray;
@@ -14,7 +18,7 @@ mod tray;
 use std::{process::ExitCode, time::Duration};
 
 use chippy_net::{Config, Network};
-use chippy_sync::{Status, Sync};
+use chippy_sync::Sync;
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent, async_runtime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tokio::time::timeout;
@@ -31,6 +35,10 @@ fn main() -> ExitCode {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -38,13 +46,20 @@ fn main() -> ExitCode {
             system::stay_awake();
             paste::watch();
             flavours::load(app.handle());
-            app.manage(pairing::Pairing::new());
-            app.manage(panel::Panel::new());
+            let prefs = prefs::load(app.handle());
+            let name = prefs.laptop_name();
+            app.manage(pairing::Pairing::new(name.clone()));
+            app.manage(panel::Panel::new(name));
+            app.manage(settings::Settings::default());
+            // Before the menu, which can open a window that shows them.
+            shortcut::prepare(app.handle(), prefs.shortcut.clone());
             tray::create(app.handle())?;
             panel::create(app.handle())?;
+            tray::show_rules(app.handle(), &prefs.rules);
+            panel::show_rules(app.handle(), &prefs.rules);
             let handle = app.handle().clone();
             async_runtime::spawn(async move {
-                if let Err(error) = start(&handle).await {
+                if let Err(error) = start(&handle, prefs).await {
                     tracing::error!(%error, "could not start");
                     handle
                         .dialog()
@@ -58,6 +73,7 @@ fn main() -> ExitCode {
         })
         .on_window_event(|window, event| match (window.label(), event) {
             (pairing::WINDOW, WindowEvent::Destroyed) => pairing::closed(window.app_handle()),
+            (settings::WINDOW, WindowEvent::Destroyed) => settings::closed(window.app_handle()),
             (panel::WINDOW, WindowEvent::Focused(false)) => {
                 panel::lost_focus(window.app_handle());
             }
@@ -87,7 +103,20 @@ fn main() -> ExitCode {
             panel::set_paused,
             panel::dismiss_too_large,
             panel::add_laptop,
+            panel::open_settings,
             panel::quit_chippy,
+            settings::watch_settings,
+            settings::close_settings,
+            settings::rename_laptop,
+            settings::set_flavour,
+            settings::remove_laptop,
+            settings::set_shortcut,
+            settings::open_apps,
+            settings::ignore_app,
+            settings::clear_history,
+            settings::set_start_at_login,
+            settings::set_theme,
+            system::open_system_settings,
         ])
         .build(tauri::generate_context!());
     match app {
@@ -112,34 +141,35 @@ fn main() -> ExitCode {
 
 async fn start(
     app: &AppHandle,
+    prefs: prefs::Prefs,
 ) -> Result<(), Box<dyn std::error::Error + Send + std::marker::Sync>> {
+    // The list is first written when a laptop is paired, so this is someone new.
+    let is_new_here = !store::has_paired_before(app);
     let peers = store::load_peers(app);
-    let rules = privacy::load(app);
     let config = Config {
         secret_key: store::secret_key()?,
-        name: system::laptop_name(),
+        name: prefs.laptop_name(),
         peers: peers.clone(),
-        paused: rules.paused,
+        paused: prefs.rules.paused,
         network: Network::Everywhere,
     };
-    let handle = app.clone();
-    let saver = store::PeerSaver::new(app, peers);
     let me = config.secret_key.public();
-    let sync = Sync::start(config, rules, move |status| {
-        if let Status::Peers(peers) = &status {
-            saver.save(peers);
-            // First, so that everything below shows the same colours.
-            flavours::update(&handle, me, peers);
-        }
-        tray::update(&handle, &status);
-        pairing::update(&handle, &status);
-        panel::update(&handle, &status);
+    app.manage(laptops::Laptops::new(me, store::PeerSaver::new(app, peers)));
+    let handle = app.clone();
+    let sync = Sync::start(config, prefs.rules, move |status| {
+        laptops::on_status(&handle, status);
     })
     .await?;
     app.manage(sync);
     tray::ready(app);
     panel::ready(app, me);
+    shortcut::start(app);
+    pairing::show_start(app, system::starts_at_login(app));
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "started");
+    if is_new_here {
+        // Nothing works until a laptop is paired, and Windows hides the icon of a new app.
+        pairing::open(app);
+    }
     Ok(())
 }
 

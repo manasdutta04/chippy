@@ -15,6 +15,8 @@
     "allow-set-paused",
     "allow-dismiss-too-large",
     "allow-add-laptop",
+    "allow-open-settings",
+    "allow-open-system-settings",
     "allow-quit-chippy"
   ]
 }

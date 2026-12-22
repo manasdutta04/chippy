@@ -19,7 +19,20 @@ const COMMANDS: &[&str] = &[
     "set_paused",
     "dismiss_too_large",
     "add_laptop",
+    "open_settings",
     "quit_chippy",
+    "watch_settings",
+    "close_settings",
+    "rename_laptop",
+    "set_flavour",
+    "remove_laptop",
+    "set_shortcut",
+    "open_apps",
+    "ignore_app",
+    "clear_history",
+    "set_start_at_login",
+    "set_theme",
+    "open_system_settings",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

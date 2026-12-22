@@ -9,6 +9,7 @@
     "allow-close-pairing",
     "allow-join-nearby",
     "allow-copy-invitation",
-    "allow-accept-invitation"
+    "allow-accept-invitation",
+    "allow-open-system-settings"
   ]
 }
