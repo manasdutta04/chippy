@@ -75,6 +75,8 @@ pub struct Config {
     pub secret_key: SecretKey,
     pub name: String,
     pub peers: Vec<Peer>,
+    /// Whether to start as after [`Node::set_paused`].
+    pub paused: bool,
     pub network: Network,
 }
 
@@ -132,7 +134,14 @@ impl Node {
         let name: Arc<str> = clean_name(&config.name).into();
         let (control, controls) = mpsc::unbounded_channel();
         let (events, receiver) = mpsc::unbounded_channel();
-        let group = Group::new(endpoint.clone(), name.clone(), config.peers, lan, events);
+        let group = Group::new(
+            endpoint.clone(),
+            name.clone(),
+            config.peers,
+            config.paused,
+            lan,
+            events,
+        );
         tokio::spawn(group.run(controls, found));
         let node = Node {
             endpoint,
@@ -205,6 +214,12 @@ impl Node {
     /// Unpairs a laptop and closes its connection.
     pub fn remove(&self, id: EndpointId) {
         self.tell(Control::Remove(id));
+    }
+
+    /// While paused this laptop is not connected to any other, so to them it looks switched
+    /// off and they keep their clips for later. Pairing still works.
+    pub fn set_paused(&self, paused: bool) {
+        self.tell(Control::Pause(paused));
     }
 
     /// Closes every connection and stops.

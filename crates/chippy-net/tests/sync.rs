@@ -1,7 +1,7 @@
 //! Real connections between nodes on this computer, with fake clipboards.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chippy_core::{Body, LocalChange};
 use chippy_net::{
@@ -9,7 +9,10 @@ use chippy_net::{
     SecretKey, Ticket,
 };
 use iroh::{Endpoint, endpoint::presets};
-use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
+use tokio::{
+    sync::mpsc::UnboundedReceiver,
+    time::{sleep, timeout},
+};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const SYNC: &[u8] = b"chippy/sync/1";
@@ -28,10 +31,21 @@ struct Laptop {
 
 impl Laptop {
     async fn start(table: &MemoryLookup, key: &SecretKey, name: &str, peers: Vec<Peer>) -> Self {
+        Self::start_with(table, key, name, peers, false).await
+    }
+
+    async fn start_with(
+        table: &MemoryLookup,
+        key: &SecretKey,
+        name: &str,
+        peers: Vec<Peer>,
+        paused: bool,
+    ) -> Self {
         let (node, events) = Node::start(Config {
             secret_key: key.clone(),
             name: name.into(),
             peers,
+            paused,
             network: Network::Loopback(table.clone()),
         })
         .await
@@ -220,6 +234,50 @@ async fn a_copied_ticket_is_not_synced() {
     }
     a.copy(&format!("{ticket}\n"));
     b.nothing_written().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_laptop_looks_switched_off_until_it_resumes() {
+    let (_, _, mut a, mut b) = pair().await;
+    a.node.set_paused(true);
+    b.until(|peers| peers[0].reach == Reach::Offline).await;
+    a.until(|peers| peers[0].reach == Reach::Offline).await;
+    // The other one keeps trying, and what it copies waits there.
+    b.copy("for later");
+    a.nothing_written().await;
+    sleep(Duration::from_secs(4)).await;
+    a.nothing_written().await;
+    assert_eq!(b.peers[0].reach, Reach::Offline);
+
+    a.node.set_paused(false);
+    let started = Instant::now();
+    assert_eq!(a.written().await.0, "for later");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "resuming is slow"
+    );
+    a.copy("back again");
+    assert_eq!(b.written().await.0, "back again");
+
+    // Resuming what is not paused leaves the connection alone.
+    a.node.set_paused(false);
+    let change = timeout(Duration::from_millis(400), b.events.recv()).await;
+    assert!(change.is_err(), "the connection was dropped");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_laptop_can_start_paused_and_still_pair() {
+    let table = MemoryLookup::new();
+    let key = SecretKey::generate();
+    let mut a = Laptop::start_with(&table, &key, "MacBook", vec![], true).await;
+    let mut b = Laptop::start(&table, &SecretKey::generate(), "ThinkPad", vec![]).await;
+    let code = a.node.show_code();
+    b.node.join_with_code(a.node.id(), &code).await.unwrap();
+    b.copy("for later");
+    a.until_told(|laptop| laptop.paired.len() == 1).await;
+    a.nothing_written().await;
+    a.node.set_paused(false);
+    assert_eq!(a.written().await.0, "for later");
 }
 
 #[tokio::test(flavor = "multi_thread")]

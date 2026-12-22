@@ -100,7 +100,7 @@ impl View {
                     code.locked = true;
                 }
             }
-            Status::ClipboardBlocked(_) => {}
+            Status::Copied { .. } | Status::Received | Status::ClipboardBlocked(_) => {}
         }
     }
 }

@@ -12,10 +12,10 @@ use std::{
 };
 
 use chippy_clipboard::{Clipboard, Event, Sharing};
-use chippy_core::{Body, LocalChange};
+use chippy_core::{App, Body, LocalChange, MAX_TEXT_BYTES, Rules};
 use chippy_net::{Config, MemoryLookup, Network, Node, NodeEvent, Reach, SecretKey};
 use chippy_sync::{Status, Sync};
-use tokio::time::timeout;
+use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -27,6 +27,7 @@ async fn a_thousand_copies_through_a_real_clipboard() {
         secret_key: SecretKey::generate(),
         name: name.into(),
         peers: vec![],
+        paused: false,
         network: Network::Loopback(table.clone()),
     };
 
@@ -36,14 +37,18 @@ async fn a_thousand_copies_through_a_real_clipboard() {
 
     // This laptop, and an app on it that copies and pastes.
     let (status, statuses) = mpsc::channel();
-    let near = Sync::start(config("near"), move |change| {
+    let near = Sync::start(config("near"), Rules::default(), move |change| {
         let _ = status.send(change);
     })
     .await
     .unwrap();
     let (seen, pastes) = mpsc::channel();
-    let app = Clipboard::watch(move |event| {
-        if let Event::Changed(LocalChange::Copied(Body::Text(text))) = event {
+    let app = Clipboard::watch(Rules::default(), move |event| {
+        if let Event::Changed {
+            change: LocalChange::Copied(Body::Text(text)),
+            ..
+        } = event
+        {
             let _ = seen.send(text.to_string());
         }
     })
@@ -95,6 +100,68 @@ async fn a_thousand_copies_through_a_real_clipboard() {
         }
     });
     assert!(extra.await.is_err(), "a received clip was sent back");
+    what_the_user_keeps_private_never_leaves(&near, &app, &statuses, &far, &mut far_events).await;
     near.close().await;
     far.close().await;
+}
+
+async fn what_the_user_keeps_private_never_leaves(
+    near: &Sync,
+    app: &Clipboard,
+    statuses: &mpsc::Receiver<Status>,
+    far: &Node,
+    far_events: &mut UnboundedReceiver<NodeEvent>,
+) {
+    let copy = |text: &str| app.write(text.into(), Sharing::ThisLaptop).unwrap();
+    let last_copy = || {
+        let mut last: Option<(Option<App>, bool)> = None;
+        while let Ok(status) = statuses.recv_timeout(Duration::from_millis(300)) {
+            if let Status::Copied { from, too_large } = status {
+                last = Some((from, too_large));
+            }
+        }
+        last.expect("no copy was noticed")
+    };
+    copy(&"x".repeat(MAX_TEXT_BYTES + 1));
+    let (from, too_large) = last_copy();
+    assert!(too_large);
+
+    // Everything below comes from this one program.
+    let mut rules = Rules::default();
+    rules.set_ignored(&from.expect("the app should be known"), true);
+    near.set_rules(rules).unwrap();
+    copy("from an ignored app");
+    assert!(!last_copy().1);
+
+    let mut paused = Rules::default();
+    paused.paused = true;
+    near.set_rules(paused).unwrap();
+    copy("while paused");
+    // Waits a moment too, so there is no doubt about which copy is newer.
+    last_copy();
+    far.clipboard_changed(LocalChange::Copied(Body::Text("for later".into())));
+
+    near.set_rules(Rules::default()).unwrap();
+    // What the other laptop copied in the meantime arrives, and is newer than the copy here.
+    let deadline = Instant::now() + PATIENCE;
+    while app.read().unwrap().as_deref() != Some("for later") {
+        assert!(Instant::now() < deadline, "resuming brought nothing");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    copy("after resuming");
+    let next = async {
+        loop {
+            if let NodeEvent::Write { body, .. } = far_events.recv().await.unwrap() {
+                break body;
+            }
+        }
+    };
+    let body = timeout(PATIENCE, next)
+        .await
+        .expect("resuming sent nothing");
+    assert_eq!(
+        body,
+        Body::Text("after resuming".into()),
+        "a private copy got out"
+    );
 }

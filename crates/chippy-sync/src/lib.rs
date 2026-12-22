@@ -5,7 +5,8 @@
 use std::{sync::Arc, thread, time::Duration};
 
 use chippy_clipboard::{Clipboard, Event, Sharing};
-use chippy_core::Body;
+pub use chippy_core::{App, Rules};
+use chippy_core::{Body, LocalChange};
 use chippy_net::{Code, Config, EndpointId, Node, NodeEvent, PairError, Peer, PeerStatus, Ticket};
 
 /// The clipboard already retries for a quarter of a second each time.
@@ -34,6 +35,14 @@ pub enum Status {
     Paired(Peer),
     /// The code this laptop was showing was typed wrong too often.
     CodeLocked,
+    /// Something was copied on this laptop, whether or not Chippy recorded it.
+    Copied {
+        /// The app it most likely came from, if that is known.
+        from: Option<App>,
+        too_large: bool,
+    },
+    /// A clip from another laptop was put on the clipboard.
+    Received,
     /// The system started or stopped refusing clipboard access.
     ClipboardBlocked(bool),
 }
@@ -46,17 +55,25 @@ pub struct Sync {
 }
 
 impl Sync {
-    /// `on_status` runs on background threads and should return quickly.
+    /// `on_status` runs on background threads and should return quickly. Whether to start
+    /// paused is up to `rules`, not `config`.
     pub async fn start(
-        config: Config,
+        mut config: Config,
+        rules: Rules,
         on_status: impl Fn(Status) + Send + std::marker::Sync + 'static,
     ) -> Result<Self, Error> {
+        config.paused = rules.paused;
         let (node, mut events) = Node::start(config).await?;
         let on_status = Arc::new(on_status);
 
         let (reporter, status) = (node.clone(), on_status.clone());
-        let clipboard = Arc::new(Clipboard::watch(move |event| match event {
-            Event::Changed(change) => reporter.clipboard_changed(change),
+        let clipboard = Arc::new(Clipboard::watch(rules, move |event| match event {
+            Event::Changed { change, from } => {
+                let too_large = matches!(change, LocalChange::TooLarge);
+                reporter.clipboard_changed(change);
+                status(Status::Copied { from, too_large });
+            }
+            Event::Received => status(Status::Received),
             Event::Blocked(blocked) => status(Status::ClipboardBlocked(blocked)),
         })?);
 
@@ -109,6 +126,17 @@ impl Sync {
         self.node.remove(id);
     }
 
+    /// Changes what stays private. Waits for the clipboard thread, so do not call this on a
+    /// thread that `on_status` waits for.
+    pub fn set_rules(&self, rules: Rules) -> Result<(), Error> {
+        let paused = rules.paused;
+        // The clipboard comes first. What was copied while paused is then left alone before
+        // the network could pass it on.
+        let result = self.clipboard.set_rules(rules);
+        self.node.set_paused(paused);
+        Ok(result?)
+    }
+
     pub async fn close(&self) {
         self.node.close().await;
     }
@@ -120,7 +148,7 @@ fn write(clipboard: &Clipboard, body: &Body, after: u64) {
         match clipboard.write_received(text.to_string(), after) {
             Ok(true) => return,
             Ok(false) => {
-                tracing::info!("kept a newer local copy");
+                tracing::info!("left the clipboard as it was");
                 return;
             }
             Err(error) => tracing::warn!(%error, "could not write a received clip"),

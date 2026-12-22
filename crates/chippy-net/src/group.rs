@@ -45,6 +45,7 @@ pub enum Control {
     HideCode,
     Paired(Peer),
     Remove(EndpointId),
+    Pause(bool),
     Close(oneshot::Sender<()>),
 }
 
@@ -69,6 +70,8 @@ pub struct Group {
     name: Arc<str>,
     engine: Engine,
     members: BTreeMap<EndpointId, Member>,
+    /// No connections are made or accepted, except to pair.
+    paused: bool,
     offer: Option<Offer>,
     code: Option<CodeOffer>,
     /// Laptops on this network that are showing a code.
@@ -117,6 +120,7 @@ impl Group {
         endpoint: Endpoint,
         name: Arc<str>,
         peers: Vec<Peer>,
+        paused: bool,
         lan: Option<Lan>,
         events: mpsc::UnboundedSender<NodeEvent>,
     ) -> Self {
@@ -126,6 +130,7 @@ impl Group {
             endpoint,
             name,
             members: BTreeMap::new(),
+            paused,
             offer: None,
             code: None,
             nearby: BTreeMap::new(),
@@ -229,6 +234,12 @@ impl Group {
                 // Dropping the links closes them.
                 self.members.remove(&id);
             }
+            Control::Pause(paused) if paused == self.paused => {}
+            Control::Pause(paused) => {
+                tracing::info!(paused, "sync paused or resumed");
+                self.paused = paused;
+                self.hang_up();
+            }
             // The loop deals with this one.
             Control::Close(_) => {}
         }
@@ -276,6 +287,7 @@ impl Group {
             });
         } else if connection.alpn() == link::ALPN
             && self.members.contains_key(&connection.remote_id())
+            && !self.paused
         {
             let name = self.name.clone();
             tokio::spawn(async move {
@@ -285,7 +297,7 @@ impl Group {
                 drop(permit);
             });
         } else {
-            connection.close(1u32.into(), b"not paired");
+            connection.close(1u32.into(), b"not now");
         }
     }
 
@@ -387,9 +399,9 @@ impl Group {
 
     fn link_up(&mut self, greeted: Greeted) {
         let id = greeted.connection.remote_id();
-        // The laptop may have been removed while it was saying hello.
-        let Some(member) = self.members.get_mut(&id) else {
-            greeted.connection.close(1u32.into(), b"not paired");
+        // It may have been removed, or sync paused, while it was saying hello.
+        let Some(member) = self.members.get_mut(&id).filter(|_| !self.paused) else {
+            greeted.connection.close(1u32.into(), b"not now");
             return;
         };
         tracing::info!("connected");
@@ -466,17 +478,25 @@ impl Group {
     fn woke_up(&mut self) {
         tracing::info!("woke up, reconnecting");
         // The other laptops gave up on these connections while this one slept.
-        for (id, member) in &mut self.members {
-            member.links.clear();
-            member.dial_soon();
-            self.engine.disconnected(laptop(*id));
-        }
+        self.hang_up();
         self.look_again();
         let endpoint = self.endpoint.clone();
         tokio::spawn(async move { endpoint.network_change().await });
     }
 
+    /// Closes every connection, to start again as soon as that is allowed.
+    fn hang_up(&mut self) {
+        for (id, member) in &mut self.members {
+            member.links.clear();
+            member.dial_soon();
+            self.engine.disconnected(laptop(*id));
+        }
+    }
+
     fn dial_missing(&mut self) {
+        if self.paused {
+            return;
+        }
         let now = clock::now();
         for (&id, member) in &mut self.members {
             if !member.links.is_empty() || member.dial.is_some() || now < member.dial_at {

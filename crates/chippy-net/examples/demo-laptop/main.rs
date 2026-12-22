@@ -312,6 +312,7 @@ async fn connect(
         secret_key: key.clone(),
         name: NAME.into(),
         peers,
+        paused: false,
         network: Network::Everywhere,
     })
     .await

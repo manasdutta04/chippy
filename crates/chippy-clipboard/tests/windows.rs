@@ -3,45 +3,78 @@
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod raw;
 mod station;
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     sync::mpsc::{self, Receiver},
+    thread,
     time::Duration,
 };
 
 use chippy_clipboard::{Clipboard, Event, Sharing};
-use chippy_core::{Body, LocalChange, MAX_TEXT_BYTES};
+use chippy_core::{App, Body, LocalChange, MAX_TEXT_BYTES, Rules};
 
-struct App {
+struct Laptop {
     clipboard: Clipboard,
     events: Receiver<Event>,
     reported: Cell<u64>,
+    from: RefCell<Option<App>>,
 }
 
-impl App {
+#[derive(Debug, PartialEq)]
+enum Seen {
+    Text(String),
+    TooLarge,
+    LeftAlone,
+    Nothing,
+}
+
+fn text(text: &str) -> Seen {
+    Seen::Text(text.into())
+}
+
+impl Laptop {
     fn start() -> Self {
         let (sender, events) = mpsc::channel();
-        let clipboard = Clipboard::watch(move |event| {
+        let clipboard = Clipboard::watch(Rules::default(), move |event| {
             let _ = sender.send(event);
         })
         .expect("the clipboard should start");
-        App {
+        Laptop {
             clipboard,
             events,
             reported: Cell::new(0),
+            from: RefCell::new(None),
         }
     }
 
-    fn next(&self) -> Option<Option<String>> {
-        let event = self.events.recv_timeout(Duration::from_millis(500)).ok()?;
+    fn next(&self) -> Seen {
+        let (change, from) = loop {
+            match self.events.recv_timeout(Duration::from_millis(500)) {
+                Ok(Event::Changed { change, from }) => break (change, from),
+                Ok(Event::Received) => {}
+                Ok(Event::Blocked(_)) => panic!("Windows never blocks the clipboard"),
+                Err(_) => return Seen::Nothing,
+            }
+        };
         self.reported.set(self.reported.get() + 1);
-        match event {
-            Event::Changed(LocalChange::Copied(Body::Text(text))) => Some(Some(text.to_string())),
-            Event::Changed(LocalChange::Other) => Some(None),
-            Event::Blocked(_) => panic!("Windows never blocks the clipboard"),
+        self.from.replace(from);
+        match change {
+            LocalChange::Copied(Body::Text(text)) => Seen::Text(text.to_string()),
+            LocalChange::TooLarge => Seen::TooLarge,
+            LocalChange::Other => Seen::LeftAlone,
         }
+    }
+
+    fn copy(&self, text: &str) {
+        let text = text.to_owned();
+        self.clipboard.write(text, Sharing::ThisLaptop).unwrap();
+    }
+
+    fn set_rules(&self, rules: &Rules) {
+        self.clipboard.set_rules(rules.clone()).unwrap();
     }
 }
 
@@ -49,38 +82,84 @@ impl App {
 #[test]
 fn windows_clipboard() {
     station::leave_the_users_clipboard();
-    let chippy = App::start();
-    let other = App::start();
-    let write = |app: &App, text: &str, sharing| app.clipboard.write(text.into(), sharing).unwrap();
+    let chippy = Laptop::start();
+    let other = Laptop::start();
+    text_arrives_exactly(&chippy, &other);
+    private_content_is_left_alone(&chippy, &other);
+    received_clips_stay_out_of_the_cloud(&chippy);
+    text_over_the_limit_is_noticed_but_not_read(&chippy, &other);
+    a_received_clip_never_replaces_a_newer_copy(&chippy, &other);
+    ignored_apps_are_left_alone(&chippy, &other);
+    copies_count_under_the_rules_they_were_made_under(&chippy, &other);
+    a_locked_clipboard_is_tried_again(&chippy);
+    nothing_is_missed_when_copies_follow_quickly(&chippy, &other);
+}
 
-    // Text arrives exactly, and an app never hears about its own write.
-    for text in [
+fn text_arrives_exactly(chippy: &Laptop, other: &Laptop) {
+    for value in [
         "plain",
         "  tabs\there\r\nand\nmixed\rendings  \n",
         "नमस्ते বাংলা 👩‍👩‍👧 שלום",
     ] {
-        write(&other, text, Sharing::ThisLaptop);
-        assert_eq!(chippy.next(), Some(Some(text.into())));
-        assert_eq!(chippy.clipboard.read().unwrap().as_deref(), Some(text));
-        assert_eq!(other.next(), None, "an app saw its own write");
+        other.copy(value);
+        assert_eq!(chippy.next(), text(value));
+        assert_eq!(chippy.clipboard.read().unwrap().as_deref(), Some(value));
+        assert_eq!(other.next(), Seen::Nothing, "an app saw its own write");
     }
+}
 
-    // Content marked private is noticed, but its text is not reported.
-    write(&other, "secret", Sharing::Private);
-    assert_eq!(chippy.next(), Some(None));
+fn private_content_is_left_alone(chippy: &Laptop, other: &Laptop) {
+    let write = |sharing| other.clipboard.write("secret".into(), sharing).unwrap();
+    write(Sharing::Private);
+    assert_eq!(chippy.next(), Seen::LeftAlone);
 
-    // The limit is in bytes of UTF-8.
-    write(&other, &"x".repeat(MAX_TEXT_BYTES), Sharing::ThisLaptop);
-    assert_eq!(
-        chippy.next().flatten().map(|text| text.len()),
-        Some(MAX_TEXT_BYTES)
+    // Each marker on its own, the way different apps set them.
+    let (exclude, history) = (
+        "ExcludeClipboardContentFromMonitorProcessing",
+        "CanIncludeInClipboardHistory",
     );
-    write(&other, &"x".repeat(MAX_TEXT_BYTES + 1), Sharing::ThisLaptop);
-    assert_eq!(chippy.next(), Some(None));
+    for (marker, value, expected) in [
+        (exclude, &[1u8, 0, 0, 0][..], Seen::LeftAlone),
+        (exclude, &[0], Seen::LeftAlone),
+        (history, &[0, 0, 0, 0], Seen::LeftAlone),
+        (history, &[1], Seen::LeftAlone),
+        (history, &[1, 0, 0, 0], text("content")),
+    ] {
+        raw::copy("content", &[(marker, value)]);
+        assert_eq!(chippy.next(), expected, "{marker} {value:?}");
+    }
+    while other.next() != Seen::Nothing {}
+}
 
-    // A received clip never replaces something that was copied here in the meantime.
-    write(&other, "local", Sharing::ThisLaptop);
-    assert_eq!(chippy.next(), Some(Some("local".into())));
+fn received_clips_stay_out_of_the_cloud(chippy: &Laptop) {
+    let received = "received".to_owned();
+    let reported = chippy.reported.get();
+    assert!(chippy.clipboard.write_received(received, reported).unwrap());
+    assert_eq!(
+        raw::read("CanUploadToCloudClipboard").as_deref(),
+        Some(&[0; 4][..])
+    );
+    assert_eq!(raw::read("CanIncludeInClipboardHistory"), None);
+}
+
+fn text_over_the_limit_is_noticed_but_not_read(chippy: &Laptop, other: &Laptop) {
+    // The limit is in bytes of UTF-8.
+    let largest = "x".repeat(MAX_TEXT_BYTES);
+    other.copy(&largest);
+    assert_eq!(chippy.next(), text(&largest));
+    for value in [
+        "x".repeat(MAX_TEXT_BYTES + 1),
+        "é".repeat(MAX_TEXT_BYTES / 2 + 1),
+        "😀".repeat(MAX_TEXT_BYTES),
+    ] {
+        other.copy(&value);
+        assert_eq!(chippy.next(), Seen::TooLarge);
+    }
+}
+
+fn a_received_clip_never_replaces_a_newer_copy(chippy: &Laptop, other: &Laptop) {
+    other.copy("local");
+    assert_eq!(chippy.next(), text("local"));
     let reported = chippy.reported.get();
     let receive = |after| {
         let text = "received".to_owned();
@@ -97,12 +176,65 @@ fn windows_clipboard() {
         chippy.clipboard.read().unwrap().as_deref(),
         Some("received")
     );
-    while other.next().is_some() {}
+    while other.next() != Seen::Nothing {}
+}
 
-    // Nothing is missed when copies follow each other quickly.
+fn ignored_apps_are_left_alone(chippy: &Laptop, other: &Laptop) {
+    other.copy("from this program");
+    assert_eq!(chippy.next(), text("from this program"));
+    let app = chippy.from.take().expect("the app should be known");
+    let program = std::env::current_exe().unwrap();
+    let file = program.file_name().unwrap().to_string_lossy();
+    assert_eq!(app.id(), file.to_lowercase());
+
+    let mut rules = Rules::default();
+    rules.set_ignored(&app, true);
+    chippy.set_rules(&rules);
+    other.copy("secret");
+    assert_eq!(chippy.next(), Seen::LeftAlone);
+    // It is still named, so that the user can change their mind.
+    assert_eq!(chippy.from.take().as_ref(), Some(&app));
+
+    chippy.set_rules(&Rules::default());
+    other.copy("no longer secret");
+    assert_eq!(chippy.next(), text("no longer secret"));
+}
+
+fn copies_count_under_the_rules_they_were_made_under(chippy: &Laptop, other: &Laptop) {
+    let mut paused = Rules::default();
+    paused.paused = true;
+    // Often enough to catch Chippy before it has looked at the copy.
+    for round in 0..200 {
+        other.copy("before");
+        chippy.set_rules(&paused);
+        other.copy("during");
+        chippy.set_rules(&Rules::default());
+        assert_eq!(chippy.next(), text("before"), "round {round}");
+        assert_eq!(chippy.next(), Seen::LeftAlone, "round {round}");
+    }
+    other.copy("after");
+    assert_eq!(chippy.next(), text("after"));
+
+    // A clip that was on its way when sync was paused does not land either.
+    chippy.set_rules(&paused);
+    let received = "received".to_owned();
+    let reported = chippy.reported.get();
+    assert!(!chippy.clipboard.write_received(received, reported).unwrap());
+    assert_eq!(chippy.clipboard.read().unwrap().as_deref(), Some("after"));
+    chippy.set_rules(&Rules::default());
+}
+
+fn a_locked_clipboard_is_tried_again(chippy: &Laptop) {
+    let holder = thread::spawn(|| raw::copy_and_hold("held", Duration::from_millis(120)));
+    assert_eq!(chippy.next(), text("held"));
+    holder.join().unwrap();
+}
+
+fn nothing_is_missed_when_copies_follow_quickly(chippy: &Laptop, other: &Laptop) {
+    while other.next() != Seen::Nothing {}
     for number in 0..1000 {
-        let text = format!("copy {number}");
-        write(&other, &text, Sharing::ThisLaptop);
-        assert_eq!(chippy.next(), Some(Some(text)));
+        let value = format!("copy {number}");
+        other.copy(&value);
+        assert_eq!(chippy.next(), text(&value));
     }
 }

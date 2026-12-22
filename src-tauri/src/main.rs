@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod pairing;
+mod privacy;
 mod store;
 mod system;
 mod tray;
@@ -92,15 +93,17 @@ async fn start(
     app: &AppHandle,
 ) -> Result<(), Box<dyn std::error::Error + Send + std::marker::Sync>> {
     let peers = store::load_peers(app);
+    let rules = privacy::load(app);
     let config = Config {
         secret_key: store::secret_key()?,
         name: system::laptop_name(),
         peers: peers.clone(),
+        paused: rules.paused,
         network: Network::Everywhere,
     };
     let handle = app.clone();
     let saver = store::PeerSaver::new(app, peers);
-    let sync = Sync::start(config, move |status| {
+    let sync = Sync::start(config, rules, move |status| {
         if let Status::Peers(peers) = &status {
             saver.save(peers);
         }

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use chippy_core::{LocalChange, MAX_TEXT_BYTES};
+use chippy_core::{LocalChange, MAX_TEXT_BYTES, Rules};
 use windows_sys::{
     Win32::{
         Foundation::{GlobalFree, HANDLE, HWND},
@@ -22,15 +22,18 @@ use windows_sys::{
             Ole::CF_UNICODETEXT,
         },
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-            HWND_MESSAGE, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW, RegisterClassW, WM_APP,
-            WM_CLIPBOARDUPDATE, WNDCLASSW,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+            GetMessageW, HWND_MESSAGE, MSG, PEEK_MESSAGE_REMOVE_TYPE, PM_NOREMOVE, PM_REMOVE,
+            PeekMessageW, PostMessageW, RegisterClassW, WM_APP, WM_CLIPBOARDUPDATE, WNDCLASSW,
         },
     },
     w,
 };
 
-use crate::{Command, Error, Event, Sharing, copied};
+use crate::{
+    Command, Error, Event, Sharing, copied,
+    windows_apps::{self, Names, Program},
+};
 
 const WM_COMMAND_WAITING: u32 = WM_APP;
 const WM_STOP: u32 = WM_APP + 1;
@@ -60,11 +63,11 @@ impl Waker {
     }
 }
 
-pub fn start(commands: Receiver<Command>, on_event: OnEvent) -> Result<Waker, Error> {
+pub fn start(commands: Receiver<Command>, rules: Rules, on_event: OnEvent) -> Result<Waker, Error> {
     let (ready, started) = mpsc::channel();
     thread::Builder::new()
         .name("clipboard".into())
-        .spawn(move || match Watcher::new() {
+        .spawn(move || match Watcher::new(rules) {
             Ok(watcher) => {
                 if ready.send(Ok(Waker(watcher.window as isize))).is_ok() {
                     watcher.run(&commands, on_event);
@@ -82,6 +85,8 @@ struct Watcher {
     /// How many changes have been reported.
     reported: u64,
     formats: PrivacyFormats,
+    rules: Rules,
+    names: Names,
 }
 
 /// Formats that say who may keep a copy.
@@ -93,7 +98,7 @@ struct PrivacyFormats {
 }
 
 impl Watcher {
-    fn new() -> Result<Self, Error> {
+    fn new(rules: Rules) -> Result<Self, Error> {
         // SAFETY: plain window and format registration with static, null-terminated names.
         // Registering a class that exists already fails, and creating the window still works.
         unsafe {
@@ -133,6 +138,8 @@ impl Watcher {
                     history: RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")),
                     cloud: RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")),
                 },
+                rules,
+                names: Names::default(),
             };
             if AddClipboardFormatListener(window) == 0 {
                 return Err(io::Error::last_os_error().into());
@@ -146,15 +153,10 @@ impl Watcher {
         // SAFETY: `message` is valid for writes, and the window belongs to this thread.
         while unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) } > 0 {
             match message.message {
-                WM_CLIPBOARDUPDATE => {
-                    if let Some(change) = self.change() {
-                        self.reported += 1;
-                        on_event(Event::Changed(change));
-                    }
-                }
+                WM_CLIPBOARDUPDATE => self.look(&mut on_event),
                 WM_COMMAND_WAITING => {
                     while let Ok(command) = commands.try_recv() {
-                        self.handle(command);
+                        self.handle(command, &mut on_event);
                     }
                 }
                 WM_STOP => break,
@@ -166,7 +168,7 @@ impl Watcher {
         }
     }
 
-    fn handle(&self, command: Command) {
+    fn handle(&mut self, command: Command, on_event: &mut OnEvent) {
         // The caller may have given up waiting, which is fine.
         match command {
             Command::Write {
@@ -175,7 +177,16 @@ impl Watcher {
                 after,
                 done,
             } => {
-                let _ = done.send(self.write(&text, sharing, after));
+                let is_received = after.is_some();
+                let result = if is_received && self.rules.paused {
+                    Ok(false)
+                } else {
+                    self.write(&text, sharing, after)
+                };
+                if is_received && matches!(result, Ok(true)) {
+                    on_event(Event::Received);
+                }
+                let _ = done.send(result);
             }
             Command::Read { done } => {
                 let text = self
@@ -183,32 +194,54 @@ impl Watcher {
                     .map(|open| open.text().filter(|text| text.len() <= MAX_TEXT_BYTES));
                 let _ = done.send(text);
             }
+            Command::SetRules { rules, done } => {
+                while self.update_is_waiting(PM_REMOVE) {
+                    self.look(on_event);
+                }
+                self.rules = rules;
+                let _ = done.send(Ok(()));
+            }
         }
     }
 
-    /// What another app just copied. `None` if the change was our own write.
-    fn change(&self) -> Option<LocalChange> {
+    /// Reports what another app just copied. Says nothing if the change was our own write.
+    fn look(&mut self, on_event: &mut OnEvent) {
         // SAFETY: no preconditions.
         if unsafe { GetClipboardOwner() } == self.window {
-            return None;
+            return;
         }
-        let open = match self.open() {
-            Ok(open) => open,
+        let (change, from) = match self.open() {
+            Ok(open) => {
+                // The owner cannot change while the clipboard is open.
+                // SAFETY: no preconditions.
+                let (owner, front) = unsafe { (GetClipboardOwner(), GetForegroundWindow()) };
+                let sources = windows_apps::sources(owner, front);
+                let change = self.read_if_permitted(&open, &sources);
+                drop(open);
+                let from = sources.into_iter().next();
+                (change, from.map(|program| self.names.named(program)))
+            }
             Err(error) => {
                 tracing::warn!(%error, "missed a clipboard change");
-                return Some(LocalChange::Other);
+                (LocalChange::Other, None)
             }
         };
-        if self.is_private(&open) {
-            return Some(LocalChange::Other);
+        self.reported += 1;
+        on_event(Event::Changed { change, from });
+    }
+
+    fn read_if_permitted(&self, open: &OpenClipboardGuard, sources: &[Program]) -> LocalChange {
+        let apps = sources.iter().map(|program| &program.app);
+        if !self.rules.permit(apps) || self.is_private(open) {
+            return LocalChange::Other;
         }
-        Some(open.text().map_or(LocalChange::Other, copied))
+        open.text().map_or(LocalChange::Other, copied)
     }
 
     fn is_private(&self, open: &OpenClipboardGuard) -> bool {
         open.has(self.formats.exclude)
             || (open.has(self.formats.history)
-                && open.data(self.formats.history).is_none_or(|bytes| {
+                && open.data(self.formats.history, 4).is_none_or(|bytes| {
                     // Anything but a clear yes counts as no.
                     bytes.get(..4).is_none_or(|flag| flag == [0; 4])
                 }))
@@ -241,17 +274,23 @@ impl Watcher {
 
     /// Whether another app copied something that this thread has not looked at yet.
     fn change_is_waiting(&self) -> bool {
+        // SAFETY: no preconditions.
+        unsafe { GetClipboardOwner() != self.window && self.update_is_waiting(PM_NOREMOVE) }
+    }
+
+    /// Whether Windows has announced a change that has not been dealt with, and with
+    /// `PM_REMOVE` takes that announcement away.
+    fn update_is_waiting(&self, remove: PEEK_MESSAGE_REMOVE_TYPE) -> bool {
         let mut message = MSG::default();
         // SAFETY: `message` is valid for writes, and the window belongs to this thread.
         unsafe {
-            GetClipboardOwner() != self.window
-                && PeekMessageW(
-                    &mut message,
-                    self.window,
-                    WM_CLIPBOARDUPDATE,
-                    WM_CLIPBOARDUPDATE,
-                    PM_NOREMOVE,
-                ) != 0
+            PeekMessageW(
+                &mut message,
+                self.window,
+                WM_CLIPBOARDUPDATE,
+                WM_CLIPBOARDUPDATE,
+                remove,
+            ) != 0
         }
     }
 
@@ -288,7 +327,8 @@ impl OpenClipboardGuard {
         unsafe { IsClipboardFormatAvailable(format) != 0 }
     }
 
-    fn data(&self, format: u32) -> Option<Vec<u8>> {
+    /// The first `limit` bytes of what is there in this format.
+    fn data(&self, format: u32, limit: usize) -> Option<Vec<u8>> {
         // SAFETY: the clipboard is open, so the handle stays valid while it is locked here. The
         // copy is no longer than the size the system reports for the same block.
         unsafe {
@@ -300,19 +340,22 @@ impl OpenClipboardGuard {
             if start.is_null() {
                 return None;
             }
-            let bytes = std::slice::from_raw_parts(start, GlobalSize(handle)).to_vec();
+            let bytes = std::slice::from_raw_parts(start, GlobalSize(handle).min(limit)).to_vec();
             GlobalUnlock(handle);
             Some(bytes)
         }
     }
 
+    /// Cut off just past the limit if it is longer. That is enough to see that it is too
+    /// large, without copying all of something huge.
     fn text(&self) -> Option<String> {
         let format = u32::from(CF_UNICODETEXT);
         if !self.has(format) {
             return None;
         }
         let units: Vec<u16> = self
-            .data(format)?
+            // Every unit of UTF-16 takes at least one byte in UTF-8.
+            .data(format, (MAX_TEXT_BYTES + 1) * 2)?
             .chunks_exact(2)
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .take_while(|&unit| unit != 0)
