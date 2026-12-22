@@ -7,7 +7,7 @@ Newest first. Each entry says what was chosen and why.
 The window:
 
 - **The panel's window is made when Chippy starts and kept hidden.** Making one takes half a second, and the brief asks for 100 ms. While hidden the page is already drawn and kept up to date, so opening is only moving and showing a window. The cost is memory, see `TESTING.md`. Closing the window instead would give back about 100 MB and make every opening slow. The brief puts speed first.
-- **A hidden panel tells Windows it may take its memory back**, and asks for it again before it shows. That halves what Windows keeps in use and does not make opening slower.
+- **A hidden panel tells Windows it may take its memory back**, and asks for it again before it shows. That does not make opening slower. Chippy is still about 190 MB with the panel ready, which is over the goal of 120 MB. The other choice is to close the window after a while without use, and open slowly the next time.
 - **A click on the icon opens the panel. The menu is on the other mouse button**, as with most tray icons. The menu keeps what the panel does not have yet: unpairing, and ignoring an app.
 - **The page says how tall the panel is, and the app sizes the window.** The app says how tall it may be, because a small display at a high scale cannot hold 460 px.
 - **From the icon it grows away from the taskbar, from the shortcut it grows downwards**, so the edge nearest to where the eye was does not move.

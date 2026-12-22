@@ -102,7 +102,8 @@ M3, with a debug build of the app at 125% scaling, in the dark theme, on one dis
 - Six copies, one of each kind and one in Hindi, were drawn as text, likely secret, colour, code and link. The made-up token was not in the page until Space was held
 - C, Delete, Ctrl+Z, Space and P, sent to the hidden panel as key events instead of pressed, so as not to disturb the person using the laptop
 - With the demo laptop: pairing, the two colours in the window, its copy in the panel 37 ms later with its name and colour, a chosen clip becoming the newest on both, "connecting" and then "offline" after 10 s, a clip removed while it was offline, and pause
-- With the panel ready and hidden: 206 MB in use in 7 processes, and 170 MB private. Without the rest described in `DECISIONS.md` it was 423 MB in use. The goal is 120 MB. Before there was a panel it was 40 MB
+- The installed release build went through the same, except the real key presses. It showed the panel in 21 to 32 ms, and the demo laptop's copy was in the panel after 10 ms
+- Memory of that build with the panel ready and hidden: about 190 MB in use in 7 processes, 175 MB of it private. **The goal is 120 MB**, and before there was a panel it was 40 MB. The rest described in `DECISIONS.md` roughly halves what a debug build keeps in use, from 423 MB to 206 MB
 - Not tried: "Enter" straight after the shortcut and a held Shift key. Those tests take the keyboard, and one of them collided with the laptop being used
 
 On GitHub's Apple silicon Mac: the tests for the sync rules, networking, clipboard and Keychain pass. The app itself is not opened there, and the Intel build is only compiled.
