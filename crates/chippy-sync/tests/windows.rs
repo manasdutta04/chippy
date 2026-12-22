@@ -12,7 +12,7 @@ use std::{
 };
 
 use chippy_clipboard::{Clipboard, Event, Sharing};
-use chippy_core::{App, Body, LocalChange, MAX_TEXT_BYTES, Rules};
+use chippy_core::{App, Body, Clip, HISTORY_LIMIT, LocalChange, MAX_TEXT_BYTES, Rules};
 use chippy_net::{Config, MemoryLookup, Network, Node, NodeEvent, Reach, SecretKey};
 use chippy_sync::{Status, Sync};
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
@@ -100,9 +100,54 @@ async fn a_thousand_copies_through_a_real_clipboard() {
         }
     });
     assert!(extra.await.is_err(), "a received clip was sent back");
+    a_clip_from_the_history_can_be_used_again(&near, &app, &statuses, &mut far_events).await;
     what_the_user_keeps_private_never_leaves(&near, &app, &statuses, &far, &mut far_events).await;
     near.close().await;
     far.close().await;
+}
+
+async fn a_clip_from_the_history_can_be_used_again(
+    near: &Sync,
+    app: &Clipboard,
+    statuses: &mpsc::Receiver<Status>,
+    far_events: &mut UnboundedReceiver<NodeEvent>,
+) {
+    let history = || {
+        let mut last = Vec::new();
+        while let Ok(status) = statuses.recv_timeout(Duration::from_millis(300)) {
+            if let Status::History(clips) = status {
+                last = clips;
+            }
+        }
+        last
+    };
+    let before = history();
+    assert_eq!(before.len(), HISTORY_LIMIT);
+    let text = |clip: &Clip| {
+        let Body::Text(text) = &clip.body;
+        text.to_string()
+    };
+
+    near.choose(&before[3]).unwrap();
+    assert_eq!(app.read().unwrap(), Some(text(&before[3])));
+    let arrived = async {
+        loop {
+            if let NodeEvent::Write { body, .. } = far_events.recv().await.unwrap() {
+                break body;
+            }
+        }
+    };
+    let body = timeout(PATIENCE, arrived).await.expect("the choice stayed");
+    assert_eq!(body, before[3].body);
+    let after = history();
+    assert_eq!(after.len(), HISTORY_LIMIT, "it moved up, with no duplicate");
+    assert_eq!(text(&after[0]), text(&before[3]));
+
+    near.remove_clip(after[1].key());
+    let shorter = history();
+    assert_eq!(shorter.len(), HISTORY_LIMIT - 1);
+    near.undo_remove();
+    assert_eq!(text(&history()[1]), text(&after[1]));
 }
 
 async fn what_the_user_keeps_private_never_leaves(

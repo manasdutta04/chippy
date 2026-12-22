@@ -1,9 +1,12 @@
 //! Real connections between nodes on this computer, with fake clipboards.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use chippy_core::{Body, LocalChange};
+use chippy_core::{Body, Clip, LocalChange};
 use chippy_net::{
     Code, Config, MemoryLookup, Network, Node, NodeEvent, PairError, Peer, PeerStatus, Reach,
     SecretKey, Ticket,
@@ -11,7 +14,7 @@ use chippy_net::{
 use iroh::{Endpoint, endpoint::presets};
 use tokio::{
     sync::mpsc::UnboundedReceiver,
-    time::{sleep, timeout},
+    time::{sleep, timeout, timeout_at},
 };
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -23,6 +26,9 @@ struct Laptop {
     node: Node,
     events: UnboundedReceiver<NodeEvent>,
     peers: Vec<PeerStatus>,
+    /// How many times `peers` was reported.
+    moves: usize,
+    history: Vec<Arc<Clip>>,
     changes: u64,
     /// Laptops this one was told it paired with.
     paired: Vec<Peer>,
@@ -55,6 +61,8 @@ impl Laptop {
             node,
             events,
             peers: Vec::new(),
+            moves: 0,
+            history: Vec::new(),
             changes: 0,
             paired: Vec::new(),
             locked: false,
@@ -68,7 +76,11 @@ impl Laptop {
                 body: Body::Text(text),
                 after,
             } => return Some((text.to_string(), after)),
-            NodeEvent::Peers(peers) => self.peers = peers,
+            NodeEvent::Peers(peers) => {
+                self.peers = peers;
+                self.moves += 1;
+            }
+            NodeEvent::History(clips) => self.history = clips,
             NodeEvent::Paired(peer) => self.paired.push(peer),
             NodeEvent::CodeLocked => self.locked = true,
             NodeEvent::Nearby(_) => {}
@@ -103,9 +115,9 @@ impl Laptop {
     }
 
     async fn nothing_written(&mut self) {
-        let quiet = timeout(Duration::from_millis(400), self.events.recv());
-        if let Ok(Some(NodeEvent::Write { .. })) = quiet.await {
-            panic!("something was written");
+        let end = Instant::now() + Duration::from_millis(400);
+        while let Ok(Some(event)) = timeout_at(end.into(), self.events.recv()).await {
+            assert!(self.note(event).is_none(), "something was written");
         }
     }
 
@@ -126,7 +138,7 @@ impl Laptop {
     }
 
     async fn connected(&mut self) {
-        self.until(|peers| peers.iter().any(|peer| peer.reach != Reach::Offline))
+        self.until(|peers| peers.iter().any(|peer| peer.reach.is_connected()))
             .await;
     }
 }
@@ -183,7 +195,7 @@ async fn missed_clips_arrive_after_a_restart_on_another_address() {
     let (table, keys, mut a, b) = pair().await;
     let peers = vec![a.peer("MacBook")];
     b.node.close().await;
-    a.until(|peers| peers[0].reach == Reach::Offline).await;
+    a.until(|peers| !peers[0].reach.is_connected()).await;
     a.copy("first missed");
     a.copy("second missed");
     let mut b = Laptop::start(&table, &keys[1], "ThinkPad", peers).await;
@@ -240,14 +252,14 @@ async fn a_copied_ticket_is_not_synced() {
 async fn a_paused_laptop_looks_switched_off_until_it_resumes() {
     let (_, _, mut a, mut b) = pair().await;
     a.node.set_paused(true);
-    b.until(|peers| peers[0].reach == Reach::Offline).await;
-    a.until(|peers| peers[0].reach == Reach::Offline).await;
+    b.until(|peers| !peers[0].reach.is_connected()).await;
+    a.until(|peers| !peers[0].reach.is_connected()).await;
     // The other one keeps trying, and what it copies waits there.
     b.copy("for later");
     a.nothing_written().await;
     sleep(Duration::from_secs(4)).await;
     a.nothing_written().await;
-    assert_eq!(b.peers[0].reach, Reach::Offline);
+    assert!(!b.peers[0].reach.is_connected());
 
     a.node.set_paused(false);
     let started = Instant::now();
@@ -261,8 +273,48 @@ async fn a_paused_laptop_looks_switched_off_until_it_resumes() {
 
     // Resuming what is not paused leaves the connection alone.
     a.node.set_paused(false);
-    let change = timeout(Duration::from_millis(400), b.events.recv()).await;
-    assert!(change.is_err(), "the connection was dropped");
+    let moves = b.moves;
+    b.nothing_written().await;
+    assert_eq!(b.moves, moves, "the connection was dropped");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_laptop_that_went_away_is_connecting_for_a_moment_and_then_offline() {
+    let (_, _, mut a, b) = pair().await;
+    b.node.close().await;
+    a.until(|peers| peers[0].reach == Reach::Connecting).await;
+    a.until(|peers| peers[0].reach == Reach::Offline).await;
+    // While paused nobody is trying.
+    a.node.set_paused(true);
+    a.node.set_paused(false);
+    a.until(|peers| peers[0].reach == Reach::Connecting).await;
+    a.node.set_paused(true);
+    a.until(|peers| peers[0].reach == Reach::Offline).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_clip_leaves_the_history_and_can_come_back() {
+    let (_, _, mut a, mut b) = pair().await;
+    a.copy("one");
+    a.copy("two");
+    let shown = |laptop: &Laptop| -> Vec<String> {
+        let text = |clip: &Arc<Clip>| match &clip.body {
+            Body::Text(text) => text.to_string(),
+        };
+        laptop.history.iter().map(text).collect()
+    };
+    a.until_told(|a| shown(a) == ["two", "one"]).await;
+    assert_eq!(b.written().await.0, "one");
+    assert_eq!(b.written().await.0, "two");
+    b.until_told(|b| shown(b) == ["two", "one"]).await;
+    assert_eq!(b.history[0].origin.0, *a.node.id().as_bytes());
+
+    a.node.remove_clip(a.history[1].key());
+    a.until_told(|a| shown(a) == ["two"]).await;
+    a.node.undo_remove();
+    a.until_told(|a| shown(a) == ["two", "one"]).await;
+    b.nothing_written().await;
+    assert_eq!(shown(&b), ["two", "one"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -285,7 +337,7 @@ async fn a_removed_laptop_is_cut_off() {
     let (_, _, mut a, mut b) = pair().await;
     a.node.remove(b.node.id());
     a.until(<[_]>::is_empty).await;
-    b.until(|peers| peers[0].reach == Reach::Offline).await;
+    b.until(|peers| !peers[0].reach.is_connected()).await;
     a.copy("not for you");
     b.copy("not for you either");
     a.nothing_written().await;
@@ -460,7 +512,7 @@ async fn a_removed_laptop_can_be_paired_again() {
     let (_, _, mut a, mut b) = pair().await;
     a.node.remove(b.node.id());
     a.until(<[_]>::is_empty).await;
-    b.until(|peers| peers[0].reach == Reach::Offline).await;
+    b.until(|peers| !peers[0].reach.is_connected()).await;
     let code = a.node.show_code();
     b.node.join_with_code(a.node.id(), &code).await.unwrap();
     a.connected().await;

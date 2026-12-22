@@ -12,6 +12,7 @@ mod node;
 mod pairing;
 mod wire;
 
+pub use clock::now;
 pub use code::{CODE_LIFETIME, Code};
 pub use iroh::{EndpointId, SecretKey, address_lookup::memory::MemoryLookup};
 pub use node::{Config, Network, Node, NodeEvent, Peer, PeerStatus, Reach, StartError};

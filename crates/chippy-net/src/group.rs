@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, net::IpAddr, sync::Arc, time::Duration};
 
-use chippy_core::{Action, Body, Clip, Engine, LocalChange, Time};
+use chippy_core::{Action, Body, Clip, ClipKey, Engine, LocalChange, Time};
 use iroh::{Endpoint, EndpointId, Watcher, endpoint::Connection};
 use n0_future::StreamExt;
 use tokio::{
@@ -30,6 +30,8 @@ const DIAL_LIMITS: [Duration; 3] = [
     Duration::from_secs(10),
     Duration::from_secs(15),
 ];
+/// How long to call it connecting before saying that the other laptop is offline.
+const HOPEFUL: Duration = Duration::from_secs(10);
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 const MAX_LINKS: usize = 4;
 /// Strangers can open connections, so only this many may be unidentified at once.
@@ -40,6 +42,8 @@ const MAX_NEARBY: usize = 20;
 
 pub enum Control {
     Clipboard(LocalChange),
+    RemoveClip(ClipKey),
+    UndoRemove,
     Offer(Offer),
     ShowCode(CodeOffer),
     HideCode,
@@ -80,6 +84,7 @@ pub struct Group {
     attempts: u64,
     lan: Option<Lan>,
     reported: Option<Vec<PeerStatus>>,
+    reported_history: Vec<ClipKey>,
     reported_nearby: Vec<Peer>,
     events: mpsc::UnboundedSender<NodeEvent>,
     inputs: mpsc::Sender<Input>,
@@ -94,6 +99,8 @@ struct Member {
     dial: Option<Dial>,
     dial_at: Time,
     failures: u32,
+    /// When there was last a reason to expect a connection.
+    hopeful_since: Time,
 }
 
 struct Dial {
@@ -111,6 +118,7 @@ impl Member {
     fn dial_soon(&mut self) {
         self.failures = 0;
         self.dial_at = clock::now();
+        self.hopeful_since = self.dial_at;
         self.dial = None;
     }
 }
@@ -138,6 +146,7 @@ impl Group {
             attempts: 0,
             lan,
             reported: None,
+            reported_history: Vec::new(),
             reported_nearby: Vec::new(),
             events,
             inputs,
@@ -193,6 +202,7 @@ impl Group {
                         self.woke_up();
                     }
                     last_tick = now;
+                    self.engine.forget_removed(now);
                     if self.code.as_ref().is_some_and(|offer| offer.has_expired(now)) {
                         self.show_code(None);
                     }
@@ -223,6 +233,11 @@ impl Group {
                     change => change,
                 };
                 let actions = self.engine.local_change(clock::now(), change);
+                self.act(actions);
+            }
+            Control::RemoveClip(clip) => self.engine.remove_clip(clock::now(), clip),
+            Control::UndoRemove => {
+                let actions = self.engine.undo_remove(clock::now());
                 self.act(actions);
             }
             Control::Offer(offer) => self.offer = Some(offer),
@@ -354,6 +369,7 @@ impl Group {
             dial: None,
             dial_at: clock::now(),
             failures: 0,
+            hopeful_since: clock::now(),
         });
         member.name = clean_name(&peer.name);
         member.dial_soon();
@@ -544,6 +560,16 @@ impl Group {
     }
 
     fn report(&mut self) {
+        let history = self.engine.history();
+        if !history
+            .iter()
+            .map(|clip| clip.key())
+            .eq(self.reported_history.iter().copied())
+        {
+            self.reported_history = history.iter().map(|clip| clip.key()).collect();
+            let _ = self.events.send(NodeEvent::History(history.to_vec()));
+        }
+        let now = clock::now();
         let status = self
             .members
             .iter()
@@ -553,6 +579,9 @@ impl Group {
                     name: member.name.clone(),
                 },
                 reach: match member.links.last() {
+                    None if !self.paused && now.since(member.hopeful_since) < HOPEFUL => {
+                        Reach::Connecting
+                    }
                     None => Reach::Offline,
                     Some(link) if link.is_relayed() => Reach::Relayed,
                     Some(_) => Reach::Direct,

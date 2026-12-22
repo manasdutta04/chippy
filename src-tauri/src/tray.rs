@@ -11,13 +11,19 @@ use std::{
 use chippy_net::{PeerStatus, Reach};
 use chippy_sync::{App, Rules, Status, Sync};
 use tauri::{
-    AppHandle, Manager, async_runtime, include_image,
+    AppHandle, Manager, async_runtime,
+    image::Image,
+    include_image,
     menu::{Menu, MenuBuilder, MenuEvent, MenuItemBuilder, SubmenuBuilder},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tokio::time::sleep;
 
-use crate::{pairing, privacy, quit, system};
+use crate::{
+    pairing, panel,
+    place::{Anchor, Rect},
+    privacy, quit, system,
+};
 
 const TRAY: &str = "chippy";
 const ADD: &str = "add";
@@ -30,6 +36,8 @@ const STOP_IGNORING: &str = "stop ignoring:";
 
 /// How soon to look again whether an open menu has closed.
 const MENU_CHECK: Duration = Duration::from_millis(50);
+/// How long the icon stays filled in after a clip arrives.
+const PULSE: Duration = Duration::from_millis(600);
 
 /// What the menu shows.
 #[derive(Clone, Default, PartialEq)]
@@ -49,17 +57,67 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let tray = TrayIconBuilder::with_id(TRAY)
         .tooltip("Chippy")
         .menu(&menu(app, &View::default())?)
-        .show_menu_on_left_click(true)
+        // A click opens the panel. The menu is for the other mouse button.
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                rect,
+                ..
+            } = event
+            {
+                let (position, size) = (rect.position.to_physical(1.0), rect.size.to_physical(1.0));
+                let icon = Rect {
+                    x: position.x,
+                    y: position.y,
+                    width: size.width,
+                    height: size.height,
+                };
+                panel::toggle(tray.app_handle(), Anchor::Icon(icon));
+            }
+        })
         .on_menu_event(on_click);
-    // macOS recolours the plain mark to suit the menu bar. Windows does not, so there the mark
-    // sits on a tile that shows up on a light or dark taskbar.
     let tray = if cfg!(target_os = "macos") {
-        tray.icon_templated(include_image!("icons/tray-macos.png"))
+        tray.icon_templated(icon(false))
     } else {
-        tray.icon(include_image!("icons/tray-windows.png"))
+        tray.icon(icon(false))
     };
     tray.build(app)?;
     Ok(())
+}
+
+/// macOS recolours the plain mark to suit the menu bar. Windows does not, so there the mark
+/// sits on a tile that shows up on a light or dark taskbar.
+fn icon(is_filled: bool) -> Image<'static> {
+    match (cfg!(target_os = "macos"), is_filled) {
+        (true, false) => include_image!("icons/tray-macos.png"),
+        (true, true) => include_image!("icons/tray-macos-filled.png"),
+        (false, false) => include_image!("icons/tray-windows.png"),
+        (false, true) => include_image!("icons/tray-windows-filled.png"),
+    }
+}
+
+/// Fills the icon in for a moment, to say that a clip arrived. No sound and no notification.
+pub fn pulse(app: &AppHandle) {
+    static IS_PULSING: AtomicBool = AtomicBool::new(false);
+    if IS_PULSING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let app = app.clone();
+    async_runtime::spawn(async move {
+        for is_filled in [true, false] {
+            if let Some(tray) = app.tray_by_id(TRAY)
+                && let Err(error) = tray.set_icon(Some(icon(is_filled)))
+            {
+                tracing::warn!(%error, "could not change the icon");
+            }
+            if is_filled {
+                sleep(PULSE).await;
+            }
+        }
+        IS_PULSING.store(false, Ordering::Relaxed);
+    });
 }
 
 pub fn ready(app: &AppHandle) {
@@ -74,19 +132,13 @@ pub fn update(app: &AppHandle, status: &Status) {
             view.copied_from.clone_from(from);
             view.too_large = *too_large;
         }),
-        Status::Received => change(app, |view| view.too_large = false),
-        Status::Nearby(_) | Status::Paired(_) | Status::CodeLocked => {}
+        Status::Received | Status::Chosen => change(app, |view| view.too_large = false),
+        Status::History(_) | Status::Nearby(_) | Status::Paired(_) | Status::CodeLocked => {}
     }
 }
 
 pub fn show_rules(app: &AppHandle, rules: &Rules) {
     change(app, |view| view.rules.clone_from(rules));
-}
-
-pub fn has_laptops(app: &AppHandle) -> bool {
-    let state = app.state::<Mutex<View>>();
-    let view = state.lock().unwrap_or_else(PoisonError::into_inner);
-    !view.peers.is_empty()
 }
 
 fn change(app: &AppHandle, edit: impl FnOnce(&mut View)) {
@@ -200,6 +252,7 @@ fn status_lines(view: &View) -> Vec<String> {
     lines.extend(view.peers.iter().map(|PeerStatus { peer, reach }| {
         let reach = match reach {
             Reach::Offline => "not connected",
+            Reach::Connecting => "connecting",
             Reach::Direct => "connected",
             Reach::Relayed => "connected (indirect)",
         };
@@ -223,7 +276,7 @@ fn tooltip(view: &View) -> String {
     let connected: Vec<_> = view
         .peers
         .iter()
-        .filter(|status| status.reach != Reach::Offline)
+        .filter(|status| status.reach.is_connected())
         .map(|status| status.peer.name.as_str())
         .collect();
     if connected.is_empty() {

@@ -12,7 +12,7 @@ mod platform;
 #[cfg(windows)]
 mod windows_apps;
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use chippy_core::{App, Body, LocalChange, MAX_TEXT_BYTES, Rules};
 
@@ -36,6 +36,8 @@ pub enum Event {
         /// The app it most likely came from, if that is known.
         from: Option<App>,
     },
+    /// The user chose one of the recent clips, which counts as copying it here.
+    Chosen(LocalChange),
     /// A received clip was put on the clipboard.
     Received,
     /// The system started or stopped refusing access.
@@ -58,6 +60,11 @@ enum Command {
         /// Write only if this many changes have been reported and none is waiting.
         after: Option<u64>,
         done: mpsc::Sender<Result<bool, Error>>,
+    },
+    /// Write what the user chose, and report that.
+    Choose {
+        text: Arc<str>,
+        done: mpsc::Sender<Result<(), Error>>,
     },
     Read {
         done: mpsc::Sender<Result<Option<String>, Error>>,
@@ -96,9 +103,14 @@ impl Clipboard {
         Ok(())
     }
 
+    /// Puts one of the recent clips on the clipboard, as if the user had copied it again.
+    pub fn choose(&self, text: Arc<str>) -> Result<(), Error> {
+        self.ask(|done| Command::Choose { text, done })
+    }
+
     /// Writes a clip from another laptop, unless something was copied here first or sync is
-    /// paused. `after` is how many [`Event::Changed`] had been reported when the clip was
-    /// chosen. Returns whether the text was written.
+    /// paused. `after` is how many [`Event::Changed`] and [`Event::Chosen`] had been
+    /// reported when the clip was picked. Returns whether the text was written.
     pub fn write_received(&self, text: String, after: u64) -> Result<bool, Error> {
         self.ask(|done| Command::Write {
             text,
@@ -135,6 +147,15 @@ impl Clipboard {
 impl Drop for Clipboard {
     fn drop(&mut self) {
         self.waker.stop();
+    }
+}
+
+/// What choosing a clip counts as.
+fn chosen(rules: &Rules, text: Arc<str>) -> LocalChange {
+    if rules.paused {
+        LocalChange::Other
+    } else {
+        LocalChange::Copied(Body::Text(text))
     }
 }
 

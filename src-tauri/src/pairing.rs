@@ -5,7 +5,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use chippy_net::{CODE_LIFETIME, EndpointId, PairError, Peer};
+use chippy_net::{CODE_LIFETIME, EndpointId, PairError, Peer, PeerStatus};
 use chippy_sync::{Error, Status, Sync};
 use serde::Serialize;
 use tauri::{
@@ -13,7 +13,10 @@ use tauri::{
     ipc::Channel, webview::PageLoadEvent,
 };
 
-use crate::system;
+use crate::{
+    flavours::{self, Flavour, Flavours},
+    system,
+};
 
 /// Also named in `capabilities/pairing.json`, which lists what the window may do.
 pub const WINDOW: &str = "pairing";
@@ -31,17 +34,26 @@ pub struct View {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 struct Named {
     name: String,
+    flavour: Flavour,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 struct Laptop {
     id: String,
     name: String,
+    flavour: Flavour,
+}
+
+/// A laptop that is not paired, and so has no flavour.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Nearby {
+    id: String,
+    name: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 struct Progress {
-    nearby: Vec<Laptop>,
+    nearby: Vec<Nearby>,
     code: Option<Shown>,
     completed: Option<String>,
 }
@@ -62,9 +74,9 @@ impl std::fmt::Debug for Shown {
     }
 }
 
-impl From<&Peer> for Laptop {
+impl From<&Peer> for Nearby {
     fn from(peer: &Peer) -> Self {
-        Laptop {
+        Nearby {
             id: peer.id.to_string(),
             name: peer.name.clone(),
         }
@@ -74,23 +86,30 @@ impl From<&Peer> for Laptop {
 impl View {
     fn new(name: String) -> Self {
         View {
-            platform: if cfg!(target_os = "macos") {
-                "macos"
-            } else {
-                "windows"
+            platform: system::PLATFORM,
+            this_laptop: Named {
+                name,
+                flavour: Flavours::default().mine(),
             },
-            this_laptop: Named { name },
             laptops: Vec::new(),
             pairing: Progress::default(),
         }
     }
 
-    fn apply(&mut self, status: &Status) {
+    fn apply(&mut self, status: &Status, flavours: &Flavours) {
         match status {
             Status::Peers(peers) => {
-                self.laptops = peers.iter().map(|status| (&status.peer).into()).collect();
+                self.this_laptop.flavour = flavours.mine();
+                self.laptops = peers
+                    .iter()
+                    .map(|PeerStatus { peer, .. }| Laptop {
+                        id: peer.id.to_string(),
+                        name: peer.name.clone(),
+                        flavour: flavours.of(peer.id),
+                    })
+                    .collect();
             }
-            Status::Nearby(peers) => self.pairing.nearby = peers.iter().map(Laptop::from).collect(),
+            Status::Nearby(peers) => self.pairing.nearby = peers.iter().map(Nearby::from).collect(),
             Status::Paired(peer) => {
                 self.pairing.code = None;
                 self.pairing.completed = Some(peer.id.to_string());
@@ -100,7 +119,11 @@ impl View {
                     code.locked = true;
                 }
             }
-            Status::Copied { .. } | Status::Received | Status::ClipboardBlocked(_) => {}
+            Status::History(_)
+            | Status::Copied { .. }
+            | Status::Received
+            | Status::Chosen
+            | Status::ClipboardBlocked(_) => {}
         }
     }
 }
@@ -144,8 +167,10 @@ pub fn open(app: &AppHandle) {
 }
 
 pub fn update(app: &AppHandle, status: &Status) {
+    // Outside the lock, because this takes another one.
+    let flavours = flavours::get(app);
     app.state::<Pairing>()
-        .edit(|shared| shared.view.apply(status));
+        .edit(|shared| shared.view.apply(status, &flavours));
     // A laptop may use an invitation after the window was closed. Whoever sits here has to be
     // told, because the other laptop now gets everything they copy.
     if matches!(status, Status::Paired(_)) {
@@ -336,7 +361,7 @@ pub async fn accept_invitation(app: AppHandle, invitation: String) -> Invitation
 
 #[cfg(test)]
 mod tests {
-    use chippy_net::{PeerStatus, Reach, SecretKey};
+    use chippy_net::{Reach, SecretKey};
 
     use super::*;
 
@@ -357,12 +382,13 @@ mod tests {
             expires_at: 5,
             locked: false,
         });
-        view.apply(&Status::Nearby(vec![other.clone()]));
-        view.apply(&Status::CodeLocked);
+        let flavours = Flavours::default();
+        view.apply(&Status::Nearby(vec![other.clone()]), &flavours);
+        view.apply(&Status::CodeLocked, &flavours);
         let laptop = serde_json::json!({ "id": other.id.to_string(), "name": "MacBook" });
         let mut expected = serde_json::json!({
-            "platform": if cfg!(target_os = "macos") { "macos" } else { "windows" },
-            "thisLaptop": { "name": "ThinkPad" },
+            "platform": system::PLATFORM,
+            "thisLaptop": { "name": "ThinkPad", "flavour": "sea-salt" },
             "laptops": [],
             "pairing": {
                 "nearby": [laptop],
@@ -373,13 +399,16 @@ mod tests {
         assert_eq!(serde_json::to_value(&view).unwrap(), expected);
         assert!(!format!("{view:?}").contains("K7M4QXP"));
 
-        view.apply(&Status::Paired(other.clone()));
+        view.apply(&Status::Paired(other.clone()), &flavours);
         let reach = Reach::Direct;
         let peer = other.clone();
-        view.apply(&Status::Peers(vec![PeerStatus { peer, reach }]));
+        view.apply(&Status::Peers(vec![PeerStatus { peer, reach }]), &flavours);
         expected["pairing"]["code"] = serde_json::Value::Null;
         expected["pairing"]["completed"] = other.id.to_string().into();
-        expected["laptops"] = serde_json::json!([laptop]);
+        let name = "MacBook";
+        let flavour = serde_json::to_value(flavours.of(other.id)).unwrap();
+        expected["laptops"] =
+            serde_json::json!([{ "id": other.id.to_string(), "name": name, "flavour": flavour }]);
         assert_eq!(serde_json::to_value(&view).unwrap(), expected);
     }
 

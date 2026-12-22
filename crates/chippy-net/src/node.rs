@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use chippy_core::{Body, LaptopId, LocalChange};
+use chippy_core::{Body, Clip, ClipKey, LaptopId, LocalChange};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, SecretKey,
     address_lookup::memory::MemoryLookup,
@@ -39,8 +39,16 @@ pub struct Peer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     Offline,
+    /// Not connected for a few seconds only, and trying.
+    Connecting,
     Direct,
     Relayed,
+}
+
+impl Reach {
+    pub fn is_connected(self) -> bool {
+        matches!(self, Reach::Direct | Reach::Relayed)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +62,8 @@ pub enum NodeEvent {
     /// Put this on the clipboard, unless something was copied here since. `after` is how many
     /// calls to [`Node::clipboard_changed`] had been dealt with when this was decided.
     Write { body: Body, after: u64 },
+    /// The recent clips changed. Newest first.
+    History(Vec<Arc<Clip>>),
     /// The paired laptops, or how they are reached, changed.
     Peers(Vec<PeerStatus>),
     /// The laptops on this network that are showing a pairing code. Anyone can claim any name.
@@ -163,6 +173,17 @@ impl Node {
     /// Call for every change on this laptop's clipboard, in order.
     pub fn clipboard_changed(&self, change: LocalChange) {
         self.tell(Control::Clipboard(change));
+    }
+
+    /// Takes a clip out of the history of this laptop, and stops it from going to laptops that
+    /// have not received it yet.
+    pub fn remove_clip(&self, clip: ClipKey) {
+        self.tell(Control::RemoveClip(clip));
+    }
+
+    /// Brings back the clip that was removed last, if that was only seconds ago.
+    pub fn undo_remove(&self) {
+        self.tell(Control::UndoRemove);
     }
 
     /// Makes a ticket that pairs one laptop. Any earlier ticket stops working.

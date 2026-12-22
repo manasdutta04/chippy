@@ -9,7 +9,7 @@ use chippy_sync::{Rules, Sync};
 use tauri::{AppHandle, Manager, async_runtime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
-use crate::{store, tray};
+use crate::{panel, store, tray};
 
 struct Saved {
     path: Option<PathBuf>,
@@ -44,6 +44,7 @@ pub fn load(app: &AppHandle) -> Rules {
         rules: Mutex::new(rules.clone()),
     });
     tray::show_rules(app, &rules);
+    panel::show_rules(app, &rules);
     rules
 }
 
@@ -66,5 +67,6 @@ pub fn change(app: &AppHandle, edit: impl FnOnce(&mut Rules) + Send + 'static) {
             tracing::error!(%error, "could not save the settings");
         }
         tray::show_rules(&app, &rules);
+        panel::show_rules(&app, &rules);
     });
 }

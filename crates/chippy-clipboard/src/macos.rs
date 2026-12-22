@@ -18,7 +18,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSString, ns_string};
 
-use crate::{Command, Error, Event, Sharing, copied};
+use crate::{Command, Error, Event, Sharing, chosen, copied};
 
 const POLL: Duration = Duration::from_millis(250);
 
@@ -170,6 +170,14 @@ impl Watcher {
                 }
                 let _ = done.send(result);
             }
+            Command::Choose { text, done } => {
+                self.poll(on_event);
+                let result = self.write(&text, Sharing::ThisLaptop, None).map(|_| {
+                    self.reported += 1;
+                    on_event(Event::Chosen(chosen(&self.rules, text)));
+                });
+                let _ = done.send(result);
+            }
             Command::Read { done } => {
                 let result = if is_denied(&self.pasteboard) {
                     Err(Error::Denied)
@@ -272,10 +280,12 @@ mod tests {
             Test {
                 watcher: Watcher::new(pasteboard, Rules::default(), front),
                 seen,
-                on_event: Box::new(move |event| {
-                    if let Event::Changed { change, from } = event {
+                on_event: Box::new(move |event| match event {
+                    Event::Changed { change, from } => {
                         sink.lock().unwrap().push((change, from));
                     }
+                    Event::Chosen(change) => sink.lock().unwrap().push((change, None)),
+                    Event::Received | Event::Blocked(_) => {}
                 }),
             }
         }
@@ -399,6 +409,33 @@ mod tests {
         assert!(is_left_alone(&test.taken()));
         test.copy("after", &[]);
         assert!(is_text(&test.poll(), "after"));
+    }
+
+    #[test]
+    fn choosing_a_clip_counts_as_copying_it() {
+        let mut test = Test::new(notes);
+        let choose = |test: &mut Test, text: &str| {
+            let (done, answer) = mpsc::channel();
+            let text = text.into();
+            test.watcher
+                .handle(Command::Choose { text, done }, &mut test.on_event);
+            answer.recv().unwrap().unwrap();
+            test.taken()
+        };
+        test.copy("just before", &[]);
+        let seen = choose(&mut test, "chosen");
+        assert!(is_text(&seen[..1], "just before"), "a copy was skipped");
+        assert!(is_text(&seen[1..], "chosen"));
+        assert!(
+            test.poll().is_empty(),
+            "the choice was seen as another copy"
+        );
+        assert!(!test.receive(1), "the choice is newer than that");
+
+        let mut paused = Rules::default();
+        paused.paused = true;
+        test.set_rules(paused);
+        assert!(is_left_alone(&choose(&mut test, "while paused")));
     }
 
     #[test]

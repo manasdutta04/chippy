@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{Body, Clip, ClipId, LaptopId, MAX_TEXT_BYTES, Time};
+use crate::{Body, Clip, ClipId, ClipKey, LaptopId, MAX_TEXT_BYTES, Time};
 
 pub const HISTORY_LIMIT: usize = 6;
 
@@ -20,6 +20,8 @@ const SIMULTANEOUS: Duration = Duration::from_millis(100);
 /// How long after a write the same text is taken for that write coming back to us.
 const ECHO: Duration = Duration::from_secs(2);
 const SEEN_LIMIT: usize = 1024;
+/// How long a removed clip can be brought back. After that it is forgotten.
+const UNDO: Duration = Duration::from_secs(10);
 
 /// Something changed on this laptop's clipboard.
 #[derive(Clone, Debug)]
@@ -52,6 +54,13 @@ struct Peer {
     outbox: VecDeque<Arc<Clip>>,
 }
 
+struct Removed {
+    clip: Arc<Clip>,
+    at: Time,
+    /// The laptops that had not received it yet.
+    waiting: Vec<LaptopId>,
+}
+
 /// The sync rules for one laptop.
 pub struct Engine {
     me: LaptopId,
@@ -62,6 +71,7 @@ pub struct Engine {
     last_write: Option<(Body, Time)>,
     /// Newest first, with no two clips the same.
     history: Vec<Arc<Clip>>,
+    removed: Option<Removed>,
     peers: BTreeMap<LaptopId, Peer>,
     seen: Seen,
 }
@@ -77,6 +87,7 @@ impl Engine {
             current: None,
             last_write: None,
             history: Vec::new(),
+            removed: None,
             peers: BTreeMap::new(),
             seen: Seen::default(),
         }
@@ -91,8 +102,59 @@ impl Engine {
         self.peers.entry(id).or_default();
     }
 
+    /// Forgets a laptop, and with it the clips that came from it. Nothing would say any more
+    /// whose they were.
     pub fn remove_peer(&mut self, id: LaptopId) {
         self.peers.remove(&id);
+        self.history.retain(|clip| clip.origin != id);
+        self.removed.take_if(|removed| removed.clip.origin == id);
+    }
+
+    /// Takes a clip out of the history here. Laptops that do not have it yet will not get it.
+    /// Neither the clipboard nor what other laptops already have is touched.
+    pub fn remove_clip(&mut self, now: Time, key: ClipKey) {
+        let Some(index) = self.history.iter().position(|clip| clip.key() == key) else {
+            return;
+        };
+        let clip = self.history.remove(index);
+        let mut waiting = Vec::new();
+        for (&id, peer) in &mut self.peers {
+            let before = peer.outbox.len();
+            peer.outbox.retain(|other| other.key() != key);
+            if peer.outbox.len() < before {
+                waiting.push(id);
+            }
+        }
+        self.removed = Some(Removed {
+            clip,
+            at: now,
+            waiting,
+        });
+    }
+
+    /// Brings back the clip that was removed last.
+    pub fn undo_remove(&mut self, now: Time) -> Vec<Action> {
+        self.forget_removed(now);
+        let Some(Removed { clip, waiting, .. }) = self.removed.take() else {
+            return Vec::new();
+        };
+        self.remember(clip.clone());
+        let mut actions = Vec::new();
+        for to in waiting {
+            if let Some(peer) = self.peers.get_mut(&to) {
+                peer.queue(clip.clone());
+                if peer.connected {
+                    let clip = clip.clone();
+                    actions.push(Action::Send { to, clip });
+                }
+            }
+        }
+        actions
+    }
+
+    /// Call this now and then, so that a removed clip does not stay in memory.
+    pub fn forget_removed(&mut self, now: Time) {
+        self.removed.take_if(|removed| now.since(removed.at) > UNDO);
     }
 
     /// The clipboard changed on this laptop.

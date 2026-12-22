@@ -8,6 +8,18 @@ const COMMANDS: &[&str] = &[
     "join_nearby",
     "copy_invitation",
     "accept_invitation",
+    "watch_panel",
+    "set_panel_height",
+    "hide_panel",
+    "read_clip",
+    "copy_clip",
+    "paste_clip",
+    "remove_clip",
+    "undo_remove",
+    "set_paused",
+    "dismiss_too_large",
+    "add_laptop",
+    "quit_chippy",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -56,6 +56,9 @@ impl fmt::Debug for Body {
     }
 }
 
+/// Tells a clip apart from every other, whichever laptop it came from.
+pub type ClipKey = (LaptopId, ClipId);
+
 #[derive(Clone, Debug)]
 pub struct Clip {
     pub id: ClipId,
@@ -65,4 +68,10 @@ pub struct Clip {
     /// arrived always has a higher order than that clip, however close together they were.
     pub order: u64,
     pub body: Body,
+}
+
+impl Clip {
+    pub fn key(&self) -> ClipKey {
+        (self.origin, self.id)
+    }
 }

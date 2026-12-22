@@ -1,7 +1,11 @@
-//! The app shell: a tray menu, and a window for adding a laptop.
+//! The app shell: the tray icon and its menu, the panel, and a window for adding a laptop.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod flavours;
 mod pairing;
+mod panel;
+mod paste;
+mod place;
 mod privacy;
 mod store;
 mod system;
@@ -22,24 +26,22 @@ fn main() -> ExitCode {
     let app = tauri::Builder::default()
         // First, so a second copy stops before it touches anything.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            // Someone looking for Chippy with nothing paired yet wants to add a laptop.
-            if app.try_state::<Sync>().is_some() && !tray::has_laptops(app) {
-                pairing::open(app);
-                return;
-            }
-            app.dialog()
-                .message("Chippy is already running. Look for it in the menu bar or tray.")
-                .title("Chippy")
-                .show(|_| {});
+            // Windows 11 hides new tray icons, so people look for Chippy in the Start menu.
+            panel::show(app, place::Anchor::Centre);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             store::start_log(app.handle());
             system::stay_awake();
+            paste::watch();
+            flavours::load(app.handle());
             app.manage(pairing::Pairing::new());
+            app.manage(panel::Panel::new());
             tray::create(app.handle())?;
+            panel::create(app.handle())?;
             let handle = app.handle().clone();
             async_runtime::spawn(async move {
                 if let Err(error) = start(&handle).await {
@@ -54,10 +56,17 @@ fn main() -> ExitCode {
             });
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if window.label() == pairing::WINDOW && matches!(event, WindowEvent::Destroyed) {
-                pairing::closed(window.app_handle());
+        .on_window_event(|window, event| match (window.label(), event) {
+            (pairing::WINDOW, WindowEvent::Destroyed) => pairing::closed(window.app_handle()),
+            (panel::WINDOW, WindowEvent::Focused(false)) => {
+                panel::lost_focus(window.app_handle());
             }
+            // Alt+F4 would otherwise close the panel for good.
+            (panel::WINDOW, WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                panel::hide(window.app_handle(), true);
+            }
+            _ => {}
         })
         // Each one also has to be listed in build.rs and allowed in a capability.
         .invoke_handler(tauri::generate_handler![
@@ -67,6 +76,18 @@ fn main() -> ExitCode {
             pairing::join_nearby,
             pairing::copy_invitation,
             pairing::accept_invitation,
+            panel::watch_panel,
+            panel::set_panel_height,
+            panel::hide_panel,
+            panel::read_clip,
+            panel::copy_clip,
+            panel::paste_clip,
+            panel::remove_clip,
+            panel::undo_remove,
+            panel::set_paused,
+            panel::dismiss_too_large,
+            panel::add_laptop,
+            panel::quit_chippy,
         ])
         .build(tauri::generate_context!());
     match app {
@@ -103,16 +124,21 @@ async fn start(
     };
     let handle = app.clone();
     let saver = store::PeerSaver::new(app, peers);
+    let me = config.secret_key.public();
     let sync = Sync::start(config, rules, move |status| {
         if let Status::Peers(peers) = &status {
             saver.save(peers);
+            // First, so that everything below shows the same colours.
+            flavours::update(&handle, me, peers);
         }
         tray::update(&handle, &status);
         pairing::update(&handle, &status);
+        panel::update(&handle, &status);
     })
     .await?;
     app.manage(sync);
     tray::ready(app);
+    panel::ready(app, me);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "started");
     Ok(())
 }

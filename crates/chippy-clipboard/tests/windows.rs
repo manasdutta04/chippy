@@ -25,6 +25,7 @@ struct Laptop {
 
 #[derive(Debug, PartialEq)]
 enum Seen {
+    Chosen(Option<String>),
     Text(String),
     TooLarge,
     LeftAlone,
@@ -54,6 +55,13 @@ impl Laptop {
         let (change, from) = loop {
             match self.events.recv_timeout(Duration::from_millis(500)) {
                 Ok(Event::Changed { change, from }) => break (change, from),
+                Ok(Event::Chosen(change)) => {
+                    self.reported.set(self.reported.get() + 1);
+                    return Seen::Chosen(match change {
+                        LocalChange::Copied(Body::Text(text)) => Some(text.to_string()),
+                        _ => None,
+                    });
+                }
                 Ok(Event::Received) => {}
                 Ok(Event::Blocked(_)) => panic!("Windows never blocks the clipboard"),
                 Err(_) => return Seen::Nothing,
@@ -91,6 +99,7 @@ fn windows_clipboard() {
     a_received_clip_never_replaces_a_newer_copy(&chippy, &other);
     ignored_apps_are_left_alone(&chippy, &other);
     copies_count_under_the_rules_they_were_made_under(&chippy, &other);
+    choosing_a_clip_counts_as_copying_it(&chippy, &other);
     a_locked_clipboard_is_tried_again(&chippy);
     nothing_is_missed_when_copies_follow_quickly(&chippy, &other);
 }
@@ -221,6 +230,32 @@ fn copies_count_under_the_rules_they_were_made_under(chippy: &Laptop, other: &La
     let reported = chippy.reported.get();
     assert!(!chippy.clipboard.write_received(received, reported).unwrap());
     assert_eq!(chippy.clipboard.read().unwrap().as_deref(), Some("after"));
+    chippy.set_rules(&Rules::default());
+}
+
+fn choosing_a_clip_counts_as_copying_it(chippy: &Laptop, other: &Laptop) {
+    let value = "  chosen\r\n\t";
+    other.copy("just before");
+    chippy.clipboard.choose(value.into()).unwrap();
+    assert_eq!(chippy.next(), text("just before"), "a copy was skipped");
+    let after = chippy.reported.get();
+    // Picked before the choice was reported, so it is older than that.
+    let is_written = chippy.clipboard.write_received("received".into(), after);
+    assert!(!is_written.unwrap(), "the choice was replaced");
+    assert_eq!(chippy.next(), Seen::Chosen(Some(value.into())));
+    assert_eq!(
+        chippy.next(),
+        Seen::Nothing,
+        "the choice was seen as another copy"
+    );
+    assert_eq!(other.next(), text(value), "other apps get it exactly");
+
+    let mut paused = Rules::default();
+    paused.paused = true;
+    chippy.set_rules(&paused);
+    chippy.clipboard.choose("while paused".into()).unwrap();
+    assert_eq!(chippy.next(), Seen::Chosen(None), "it must stay here");
+    assert_eq!(other.next(), text("while paused"));
     chippy.set_rules(&Rules::default());
 }
 

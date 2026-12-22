@@ -1,5 +1,12 @@
 //! Small things each system does its own way.
 
+/// What the UI calls the system it runs on.
+pub const PLATFORM: &str = if cfg!(target_os = "macos") {
+    "macos"
+} else {
+    "windows"
+};
+
 /// What people call this laptop.
 // NSHost is deprecated for looking up other computers. For the name this Mac was given in
 // System Settings it is still the simplest source.
@@ -59,6 +66,41 @@ pub fn is_menu_in_use() -> bool {
             ) != 0
     }
 }
+
+/// Tells the web view of a hidden window that it may give memory back, or that it is needed
+/// again. Windows then keeps less of it in use. Only for the main thread.
+#[cfg(windows)]
+pub fn rest(window: &tauri::WebviewWindow, is_resting: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19,
+    };
+    use windows_core::Interface;
+    let level = if is_resting {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let asked = window.with_webview(move |webview| {
+        // SAFETY: the controller belongs to a window that exists, and this is its thread.
+        let result = unsafe {
+            let core = webview.controller().CoreWebView2();
+            let core = core.and_then(|core| core.cast::<ICoreWebView2_19>());
+            core.and_then(|core| core.SetMemoryUsageTargetLevel(level))
+        };
+        // An older web view does not know this. It then keeps what it has.
+        if result.is_err() {
+            tracing::info!("the web view cannot be told to rest");
+        }
+    });
+    if let Err(error) = asked {
+        tracing::warn!(%error, "could not reach the web view");
+    }
+}
+
+/// Only Windows has a way to ask.
+#[cfg(not(windows))]
+pub fn rest(_: &tauri::WebviewWindow, _: bool) {}
 
 /// Nobody has looked yet at what replacing an open menu does on macOS.
 #[cfg(not(windows))]

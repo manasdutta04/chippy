@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel",
+  "description": "What the panel may do. Nothing from Tauri itself.",
+  "windows": ["panel"],
+  "permissions": [
+    "allow-watch-panel",
+    "allow-set-panel-height",
+    "allow-hide-panel",
+    "allow-read-clip",
+    "allow-copy-clip",
+    "allow-paste-clip",
+    "allow-remove-clip",
+    "allow-undo-remove",
+    "allow-set-paused",
+    "allow-dismiss-too-large",
+    "allow-add-laptop",
+    "allow-quit-chippy"
+  ]
+}

@@ -275,6 +275,40 @@ fn copying_the_same_text_again_moves_it_to_the_top() {
 }
 
 #[test]
+fn a_removed_clip_is_gone_and_never_sent_unless_that_is_undone() {
+    let mut world = World::new(5);
+    world.unlink();
+    world.copy(A, "one");
+    world.copy(A, "two");
+    let key = world.laptop(A).engine.history()[1].key();
+    let now = world.clock(A);
+    world.laptop(A).engine.remove_clip(now, key);
+    assert_eq!(world.history(A), ["two"]);
+
+    // Undone in time, it is back in its place and still on its way.
+    let actions = world.laptop(A).engine.undo_remove(now);
+    assert!(actions.is_empty(), "the other laptop is offline");
+    assert_eq!(world.history(A), ["two", "one"]);
+
+    world.laptop(A).engine.remove_clip(now, key);
+    world.now += 11_000;
+    let now = world.clock(A);
+    assert!(world.laptop(A).engine.undo_remove(now).is_empty());
+    world.link();
+    world.advance(100);
+    assert_eq!(world.history(A), ["two"]);
+    assert_eq!(world.history(B), ["two"]);
+
+    // What the other laptop has already stays there, and undoing does not send it again.
+    let key = world.laptop(A).engine.history()[0].key();
+    let now = world.clock(A);
+    world.laptop(A).engine.remove_clip(now, key);
+    assert_eq!(world.history(B), ["two"]);
+    assert!(world.laptop(A).engine.undo_remove(now).is_empty());
+    assert_eq!(world.history(A), ["two"]);
+}
+
+#[test]
 fn missed_clips_arrive_after_reconnecting_with_one_clipboard_write() {
     let mut world = World::new(10);
     world.unlink();
@@ -368,6 +402,20 @@ fn laptops_that_are_not_paired_are_ignored() {
     };
     assert!(engine.received(at(5), clip).is_empty());
     assert!(engine.history().is_empty());
+}
+
+#[test]
+fn an_unpaired_laptop_takes_its_clips_with_it() {
+    let mut world = World::new(5);
+    world.copy(A, "from a");
+    world.advance(20);
+    world.copy(B, "from b");
+    world.advance(20);
+    assert_eq!(world.history(A), ["from b", "from a"]);
+    world.laptop(A).engine.remove_peer(B);
+    assert_eq!(world.history(A), ["from a"]);
+    // What is on the clipboard stays there.
+    assert_eq!(world.clipboard(A).as_deref(), Some("from b"));
 }
 
 #[test]

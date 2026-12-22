@@ -6,7 +6,7 @@ use std::{sync::Arc, thread, time::Duration};
 
 use chippy_clipboard::{Clipboard, Event, Sharing};
 pub use chippy_core::{App, Rules};
-use chippy_core::{Body, LocalChange};
+use chippy_core::{Body, Clip, ClipKey, LocalChange};
 use chippy_net::{Code, Config, EndpointId, Node, NodeEvent, PairError, Peer, PeerStatus, Ticket};
 
 /// The clipboard already retries for a quarter of a second each time.
@@ -27,6 +27,8 @@ pub enum Error {
 
 #[derive(Clone, Debug)]
 pub enum Status {
+    /// The recent clips changed. Newest first.
+    History(Vec<Arc<Clip>>),
     /// The paired laptops, or how they are reached, changed.
     Peers(Vec<PeerStatus>),
     /// The laptops on this network that are showing a pairing code.
@@ -43,6 +45,8 @@ pub enum Status {
     },
     /// A clip from another laptop was put on the clipboard.
     Received,
+    /// A recent clip was put on the clipboard again.
+    Chosen,
     /// The system started or stopped refusing clipboard access.
     ClipboardBlocked(bool),
 }
@@ -73,6 +77,10 @@ impl Sync {
                 reporter.clipboard_changed(change);
                 status(Status::Copied { from, too_large });
             }
+            Event::Chosen(change) => {
+                reporter.clipboard_changed(change);
+                status(Status::Chosen);
+            }
             Event::Received => status(Status::Received),
             Event::Blocked(blocked) => status(Status::ClipboardBlocked(blocked)),
         })?);
@@ -85,6 +93,7 @@ impl Sync {
                 while let Some(event) = events.blocking_recv() {
                     match event {
                         NodeEvent::Write { body, after } => write(&writer, &body, after),
+                        NodeEvent::History(clips) => on_status(Status::History(clips)),
                         NodeEvent::Peers(peers) => on_status(Status::Peers(peers)),
                         NodeEvent::Nearby(peers) => on_status(Status::Nearby(peers)),
                         NodeEvent::Paired(peer) => on_status(Status::Paired(peer)),
@@ -94,6 +103,10 @@ impl Sync {
             })
             .map_err(Error::Thread)?;
         Ok(Sync { node, clipboard })
+    }
+
+    pub fn id(&self) -> EndpointId {
+        self.node.id()
     }
 
     /// Puts a new pairing ticket on the clipboard, for this laptop's user to pass on.
@@ -124,6 +137,23 @@ impl Sync {
 
     pub fn remove(&self, id: EndpointId) {
         self.node.remove(id);
+    }
+
+    /// Puts a recent clip on the clipboard. That counts as copying it here, so it becomes the
+    /// newest clip on every laptop.
+    pub fn choose(&self, clip: &Clip) -> Result<(), Error> {
+        let Body::Text(text) = &clip.body;
+        Ok(self.clipboard.choose(text.clone())?)
+    }
+
+    /// Takes a clip out of the history here. Laptops that do not have it yet will not get it.
+    pub fn remove_clip(&self, clip: ClipKey) {
+        self.node.remove_clip(clip);
+    }
+
+    /// Brings back the clip that was removed last, if that was only seconds ago.
+    pub fn undo_remove(&self) {
+        self.node.undo_remove();
     }
 
     /// Changes what stays private. Waits for the clipboard thread, so do not call this on a

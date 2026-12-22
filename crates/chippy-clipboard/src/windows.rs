@@ -31,7 +31,7 @@ use windows_sys::{
 };
 
 use crate::{
-    Command, Error, Event, Sharing, copied,
+    Command, Error, Event, Sharing, chosen, copied,
     windows_apps::{self, Names, Program},
 };
 
@@ -188,6 +188,14 @@ impl Watcher {
                 }
                 let _ = done.send(result);
             }
+            Command::Choose { text, done } => {
+                self.catch_up(on_event);
+                let result = self.write(&text, Sharing::ThisLaptop, None).map(|_| {
+                    self.reported += 1;
+                    on_event(Event::Chosen(chosen(&self.rules, text)));
+                });
+                let _ = done.send(result);
+            }
             Command::Read { done } => {
                 let text = self
                     .open()
@@ -195,12 +203,17 @@ impl Watcher {
                 let _ = done.send(text);
             }
             Command::SetRules { rules, done } => {
-                while self.update_is_waiting(PM_REMOVE) {
-                    self.look(on_event);
-                }
+                self.catch_up(on_event);
                 self.rules = rules;
                 let _ = done.send(Ok(()));
             }
+        }
+    }
+
+    /// Deals with every change that Windows has announced so far.
+    fn catch_up(&mut self, on_event: &mut OnEvent) {
+        while self.update_is_waiting(PM_REMOVE) {
+            self.look(on_event);
         }
     }
 

@@ -159,6 +159,7 @@ impl Demo {
                 });
             }
             NodeEvent::Peers(peers) => self.peers_changed(&peers),
+            NodeEvent::History(_) => {}
             NodeEvent::Nearby(peers) => self.edit(|view| {
                 view.nearby = peers
                     .into_iter()
@@ -185,6 +186,7 @@ impl Demo {
             name: status.peer.name.clone(),
             reach: match status.reach {
                 Reach::Offline => "offline",
+                Reach::Connecting => "connecting",
                 Reach::Direct => "direct",
                 Reach::Relayed => "relayed",
             },
