@@ -208,6 +208,16 @@ async fn a_copied_ticket_is_not_synced() {
     let (_, _, mut a, mut b) = pair().await;
     let ticket = a.node.offer().await.unwrap().to_string();
     assert!(!format!("{:?}", ticket.parse::<Ticket>().unwrap()).contains(&ticket[10..30]));
+    // Short enough to fit in a message, and no room for an IP address.
+    assert_eq!(ticket.len(), 83);
+    for damaged in [
+        &ticket[..81],
+        &format!("{ticket}aa"),
+        "chippy",
+        &ticket[6..],
+    ] {
+        assert!(!Ticket::is_ticket(damaged));
+    }
     a.copy(&format!("{ticket}\n"));
     b.nothing_written().await;
 }

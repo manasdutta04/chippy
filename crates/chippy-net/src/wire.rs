@@ -47,7 +47,7 @@ pub enum Message {
     Ack(ClipId),
     /// Asks to pair, with the secret from the ticket.
     Pair {
-        secret: Secret,
+        secret: Secret<16>,
         name: String,
     },
     Paired {
@@ -57,16 +57,16 @@ pub enum Message {
     Exchange(Vec<u8>),
     /// Shows that the sender knows the pairing code.
     Confirm {
-        proof: Secret,
+        proof: Secret<32>,
         name: String,
     },
 }
 
 /// Something only used once: what a pairing ticket holds, or proof of knowing a code.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Secret(pub [u8; 32]);
+pub struct Secret<const N: usize>(pub [u8; N]);
 
-impl std::fmt::Debug for Secret {
+impl<const N: usize> std::fmt::Debug for Secret<N> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Secret(hidden)")
     }
@@ -168,7 +168,7 @@ impl Message {
                 _ => return Err(WireError::Malformed),
             },
             PAIR => {
-                let (secret, name) = split::<32>(payload)?;
+                let (secret, name) = split::<16>(payload)?;
                 Message::Pair {
                     secret: Secret(secret),
                     name: decode_name(name)?,
@@ -304,7 +304,7 @@ mod tests {
             },
             Message::Ack(id),
             Message::Pair {
-                secret: Secret([3; 32]),
+                secret: Secret([3; 16]),
                 name: "ThinkPad".into(),
             },
             Message::Paired {

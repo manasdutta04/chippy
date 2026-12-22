@@ -1,6 +1,8 @@
 //! Pairing, with a ticket or a code.
 //!
-//! A ticket holds the address and public key of the laptop that made it, plus a random secret.
+//! A ticket holds the public key of the laptop that made it, plus a random secret. Its address
+//! is looked up, as it is for every later connection, which keeps tickets short and free of IP
+//! addresses.
 //! The connection is already encrypted and proves both keys, so showing the secret is enough to
 //! prove that the other laptop was given the ticket. A code is too short to send like that, and
 //! `code.rs` says what happens instead.
@@ -9,11 +11,10 @@ use std::{fmt, str::FromStr, time::Duration};
 
 use chippy_core::Time;
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId,
+    Endpoint, EndpointId,
     endpoint::{Connection, ConnectionError, SendStream},
 };
 use iroh_tickets::{ParseError, Ticket as TicketFormat};
-use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use tokio::time::timeout;
 
@@ -53,22 +54,26 @@ pub enum PairError {
 }
 
 /// Everything another laptop needs to pair with this one, once.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct Ticket {
-    pub(crate) addr: EndpointAddr,
-    secret: [u8; 32],
+    pub(crate) id: EndpointId,
+    secret: Secret<16>,
 }
 
 impl TicketFormat for Ticket {
     const KIND: &'static str = "chippy";
 
     fn encode_bytes(&self) -> Vec<u8> {
-        // Writing plain data to memory has no way to fail. An empty ticket would be refused.
-        postcard::to_stdvec(self).unwrap_or_default()
+        [self.id.as_bytes().as_slice(), &self.secret.0].concat()
     }
 
     fn decode_bytes(bytes: &[u8]) -> Result<Self, ParseError> {
-        Ok(postcard::from_bytes(bytes)?)
+        let parts = bytes.split_first_chunk::<32>().and_then(|(id, secret)| {
+            let id = EndpointId::from_bytes(id).ok()?;
+            Some((id, Secret(secret.try_into().ok()?)))
+        });
+        let (id, secret) = parts.ok_or(ParseError::verification_failed("not a ticket"))?;
+        Ok(Ticket { id, secret })
     }
 }
 
@@ -102,32 +107,32 @@ impl fmt::Debug for Ticket {
 
 /// The ticket this laptop has given out, if one is still good. Making a new one cancels it.
 pub struct Offer {
-    secret: Secret,
+    secret: Secret<16>,
     expires: Time,
 }
 
 impl Offer {
-    pub fn new(addr: EndpointAddr) -> (Self, Ticket) {
-        let secret: [u8; 32] = rand::random();
+    pub fn new(id: EndpointId) -> (Self, Ticket) {
+        let secret = Secret(rand::random());
         let offer = Offer {
-            secret: Secret(secret),
+            secret,
             expires: Time(clock::now().0 + LIFETIME),
         };
-        (offer, Ticket { addr, secret })
+        (offer, Ticket { id, secret })
     }
 
-    pub fn accepts(&self, secret: &Secret, now: Time) -> bool {
+    pub fn accepts(&self, secret: &Secret<16>, now: Time) -> bool {
         now < self.expires && bool::from(self.secret.0.ct_eq(&secret.0))
     }
 }
 
 /// Uses a ticket from another laptop.
 pub async fn join(endpoint: &Endpoint, ticket: &Ticket, name: &str) -> Result<Peer, PairError> {
-    let connection = connect(endpoint, ticket.addr.clone()).await?;
+    let connection = connect(endpoint, ticket.id).await?;
     let exchange = async {
         let (mut send, mut receive) = connection.open_bi().await.map_err(|_| WireError::Closed)?;
         let request = Message::Pair {
-            secret: Secret(ticket.secret),
+            secret: ticket.secret,
             name: name.to_owned(),
         };
         wire::send(&mut send, &request).await?;
@@ -153,7 +158,7 @@ pub async fn join_with_code(
     code: &Code,
     name: &str,
 ) -> Result<Peer, PairError> {
-    let connection = connect(endpoint, id.into()).await?;
+    let connection = connect(endpoint, id).await?;
     let exchange = async {
         let (mut send, mut receive) = connection.open_bi().await.map_err(|_| WireError::Closed)?;
         let (exchange, half) = Exchange::typed(code, endpoint.id(), id);
@@ -192,8 +197,8 @@ pub async fn join_with_code(
     }
 }
 
-async fn connect(endpoint: &Endpoint, addr: EndpointAddr) -> Result<Connection, PairError> {
-    match timeout(STEP, endpoint.connect(addr, ALPN)).await {
+async fn connect(endpoint: &Endpoint, id: EndpointId) -> Result<Connection, PairError> {
+    match timeout(STEP, endpoint.connect(id, ALPN)).await {
         Ok(Ok(connection)) => Ok(connection),
         _ => Err(PairError::Unreachable),
     }
@@ -247,13 +252,13 @@ pub async fn read_request(
 
 /// Why the other laptop thinks it may pair.
 pub enum Claim {
-    Ticket(Secret),
+    Ticket(Secret<16>),
     Code {
         /// The code that was showing when it connected.
         code: Code,
         matches: bool,
         /// Shows the other laptop that this one knows the code. Only sent if it matched.
-        answer: Secret,
+        answer: Secret<32>,
     },
 }
 

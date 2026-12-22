@@ -24,7 +24,7 @@ Every message is a type (1 byte), a length (4 bytes) and that many bytes. Number
 | 1    | Hello    | version (2), laptop name                                               |
 | 2    | Clip     | session (8), number (8), age in ms (8), order (8), format (1), content |
 | 3    | Ack      | session (8), number (8)                                                |
-| 4    | Pair     | ticket secret (32), laptop name                                        |
+| 4    | Pair     | ticket secret (16), laptop name                                        |
 | 5    | Paired   | laptop name                                                            |
 | 6    | Exchange | one half of the code exchange (33)                                     |
 | 7    | Confirm  | proof (32), laptop name                                                |
@@ -55,7 +55,7 @@ The exchange is the `spake2` crate from RustCrypto. **It has not been audited**,
 
 ## Pairing with a ticket
 
-For laptops on different networks. The app calls it an invitation. A ticket holds a laptop's ID, its addresses and a random 32-byte secret. The other laptop connects to exactly that ID and sends the secret, which works once and for 10 minutes. Pairing in either way cancels any other code or ticket.
+For laptops on different networks. The app calls it an invitation. A ticket is `chippy` followed by a laptop's ID and a random 16-byte secret in base32, 83 characters in all. It holds no address. The other laptop looks the ID up, as it does for every later connection, connects to exactly that ID and sends the secret, which works once and for 10 minutes. Pairing in either way cancels any other code or ticket.
 
 ## Threats
 

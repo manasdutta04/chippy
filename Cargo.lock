@@ -706,7 +706,6 @@ dependencies = [
  "iroh-tickets",
  "libc",
  "n0-future",
- "postcard",
  "proptest",
  "rand",
  "serde",

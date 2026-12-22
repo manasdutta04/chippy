@@ -149,8 +149,8 @@ pub struct Exchange {
 
 /// What each laptop has to send to show that it knows the code.
 pub struct Proofs {
-    pub mine: Secret,
-    theirs: Secret,
+    pub mine: Secret<32>,
+    theirs: Secret<32>,
 }
 
 impl Exchange {
@@ -193,7 +193,7 @@ impl Exchange {
 
 impl Proofs {
     /// Whether the other laptop knows the same code.
-    pub fn match_with(&self, proof: &Secret) -> bool {
+    pub fn match_with(&self, proof: &Secret<32>) -> bool {
         self.theirs.0.ct_eq(&proof.0).into()
     }
 }

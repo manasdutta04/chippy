@@ -26,7 +26,7 @@ use crate::{
 /// A connection with no sign of life for this long is dropped.
 const SILENCE: Duration = Duration::from_secs(15);
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
-/// How long a new ticket waits for an address that works from other networks.
+/// How long a new ticket waits until this laptop can be found from other networks.
 const ONLINE: Duration = Duration::from_secs(5);
 
 /// A paired laptop.
@@ -161,7 +161,7 @@ impl Node {
         // Without this the ticket would only work on the same network. With no internet it
         // never happens, and the same network is all there is.
         let _ = timeout(ONLINE, self.endpoint.online()).await;
-        let (offer, ticket) = Offer::new(self.endpoint.addr());
+        let (offer, ticket) = Offer::new(self.endpoint.id());
         self.control
             .send(Control::Offer(offer))
             .map_err(|_| PairError::Stopped)?;
@@ -170,7 +170,7 @@ impl Node {
 
     /// Pairs with the laptop that made this ticket.
     pub async fn join(&self, ticket: &Ticket) -> Result<Peer, PairError> {
-        if ticket.addr.id == self.endpoint.id() {
+        if ticket.id == self.endpoint.id() {
             return Err(PairError::OwnTicket);
         }
         let peer = pairing::join(&self.endpoint, ticket, &self.name).await?;

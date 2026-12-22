@@ -13,7 +13,6 @@ iroh.workspace = true
 iroh-mdns-address-lookup.workspace = true
 iroh-tickets.workspace = true
 n0-future.workspace = true
-postcard.workspace = true
 rand.workspace = true
 serde.workspace = true
 sha2.workspace = true
