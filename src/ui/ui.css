@@ -1,0 +1,174 @@
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Flavour bar */
+
+.flavour-bar {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  width: 4px;
+  overflow: hidden;
+  /* Flavours carry meaning, so they survive high contrast themes. */
+  forced-color-adjust: none;
+}
+
+.flavour-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--flavour);
+}
+
+.flavour-bar[data-connection='offline']::before {
+  background: none;
+  border: 1px solid var(--flavour);
+}
+
+.flavour-bar[data-connection='connecting'] {
+  box-shadow: inset 0 0 0 1px var(--flavour);
+}
+
+.flavour-bar[data-connection='connecting']::before {
+  transform-origin: top;
+  animation: flavour-fill 1.2s var(--ease-out) infinite;
+}
+
+@keyframes flavour-fill {
+  from {
+    transform: scaleY(0);
+  }
+  60%,
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* Actions look like the selected chip: one shape for everything that can be pressed. */
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-selected);
+  text-align: center;
+}
+
+.action:hover:not(:disabled) {
+  background: var(--surface-pressed);
+}
+
+.action:active:not(:disabled) {
+  background: var(--line);
+}
+
+.action:disabled {
+  color: var(--text-muted);
+}
+
+.action-quiet {
+  background: none;
+  color: var(--text-muted);
+}
+
+.action-quiet:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.action-quiet:active:not(:disabled) {
+  background: var(--surface-pressed);
+}
+
+/* The one thing to do on a screen. */
+
+.action-primary {
+  width: 100%;
+  min-height: 44px;
+  background: var(--text);
+  color: var(--surface);
+  font-weight: 600;
+}
+
+.action-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 88%, var(--surface));
+}
+
+.action-primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 76%, var(--surface));
+}
+
+.icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  color: var(--text-muted);
+}
+
+.icon-button:hover,
+.icon-button[aria-expanded='true'] {
+  background: var(--surface-selected);
+  color: var(--text);
+}
+
+.icon-button:active {
+  background: var(--surface-pressed);
+}
+
+.field {
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--text-muted);
+  border-radius: var(--radius);
+  background: none;
+  user-select: text;
+}
+
+.field::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+.field:focus-visible {
+  outline-offset: -1px;
+}
+
+.problem {
+  display: flex;
+  text-wrap: pretty;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.problem .icon {
+  margin-top: calc((var(--leading-body) - 16px) / 2);
+}
+
+@media (forced-colors: active) {
+  .action,
+  .icon-button {
+    border: 1px solid ButtonText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flavour-bar[data-connection='connecting']::before {
+    transform: scaleY(0.5);
+    animation: none;
+  }
+}
