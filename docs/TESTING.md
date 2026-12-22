@@ -77,7 +77,7 @@ M2, with the installed app and a stand-in laptop:
 - "Pause sync" and "Unpair" clicked in a menu that was open while something changed. Before the fix that click was lost
 - Six million random or damaged messages through the parser
 
-On GitHub's Apple silicon Mac: the sync rules and networking tests pass. The Intel build is only compiled.
+On GitHub's Apple silicon Mac: the tests for the sync rules, networking, clipboard and Keychain pass. The app itself is not opened there, and the Intel build is only compiled.
 
 UI with a mock core, in Chromium on Windows: every gallery state in light or dark, 200% text, keyboard control, and the arrival animation's timing.
 
