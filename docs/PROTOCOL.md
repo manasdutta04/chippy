@@ -8,10 +8,10 @@ Laptops connect with iroh: QUIC with TLS 1.3, where each side proves it holds th
 
 They find each other through mDNS on the local network, and through the address service run by the iroh team elsewhere. If no direct path works, a relay passes on encrypted packets.
 
-| Protocol name   | Used for                                                                 |
-| --------------- | ------------------------------------------------------------------------ |
-| `chippy/pair/1` | Pairing. Refused unless a code is showing or a ticket has been given out |
-| `chippy/sync/1` | Clips. Refused unless the other laptop is paired                         |
+| Protocol name   | Used for                                                                   |
+| --------------- | -------------------------------------------------------------------------- |
+| `chippy/pair/1` | Pairing. Refused unless a code is showing or a ticket has been given out   |
+| `chippy/sync/1` | Clips. Refused unless the other laptop is paired, and while sync is paused |
 
 Each uses one two-way stream, opened by the laptop that connected.
 
@@ -34,6 +34,28 @@ Every message is a type (1 byte), a length (4 bytes) and that many bytes. Number
 - Session is random for each run of the app. With number, it identifies a clip.
 - The receiver subtracts the age and half the round trip from its own clock to get the time of the copy. The laptops' clocks are never compared.
 - Order is one more than the highest the sender had seen. It decides between copies less than 100 ms apart. If it is equal, the higher laptop ID wins.
+
+## Copies that stay on the laptop
+
+Chippy leaves a copy alone, without reading its text, if one of these is true:
+
+- Sync is paused.
+- It came from an ignored app. Common password managers are ignored from the start, and the tray menu can add or remove an app.
+- The app marked it as private. On Windows that is `ExcludeClipboardContentFromMonitorProcessing`, or `CanIncludeInClipboardHistory` set to 0. On macOS it is `org.nspasteboard.ConcealedType` or `org.nspasteboard.TransientType`.
+
+Text over 1 MB is not sent either. Any copy counts as the newest one, so an older clip never replaces it.
+
+**Which app it came from.** Windows says which window filled the clipboard. Chippy checks that app and the one in front, and one ignored app is enough. macOS does not say, so Chippy checks the app in front now, the one in front a quarter of a second earlier, and `org.nspasteboard.source` if the content has it.
+
+**While paused**, a laptop has no connections and accepts none, except to pair. To the others it looks switched off: they keep up to 6 clips for it and try again at least every 30 seconds. When it resumes it connects at once, and the usual rules decide what reaches the clipboard. What was copied on it while paused is never recorded or sent, even after it resumes.
+
+### What this cannot catch
+
+- **Password managers inside a browser.** Their copies look like any other copy from that browser. Unless the extension marks them, they are synced.
+- **Apps that are not on the list and mark nothing.** The list is in `crates/chippy-core/src/rules.rs`. Its names come from package lists, not from trying each app.
+- **On macOS, an app that copies without coming to the front**, such as a menu bar helper, if it neither marks the content nor names itself.
+
+Pausing always works.
 
 ## Pairing with a code
 
@@ -66,8 +88,8 @@ For laptops on different networks. The app calls it an invitation. A ticket is `
 | Someone who pretends to be the other laptop | Put any name in the nearby list. If the code is typed there, they get one guess at it and are not added                                                                                                       |
 | Someone who gets an unused ticket           | Pair as a laptop. Tickets have to be sent privately                                                                                                                                                           |
 | A paired laptop that has been taken over    | Read every new clip and write to the clipboard until it is removed. Cannot crash Chippy or exhaust its memory with bad messages                                                                               |
-| Someone using this laptop's account         | Read the clipboard and the key. Chippy does not protect against this                                                                                                                                          |
+| Someone using this laptop's account         | Read the clipboard, the key and the list of ignored apps. Chippy does not protect against this                                                                                                                |
 
-Some password managers do not mark what they copy. Until there is a list of excluded apps (M2), Chippy syncs those passwords.
+Some password managers do not mark what they copy. See [what this cannot catch](#what-this-cannot-catch).
 
 This design needs an independent security review before a public release.

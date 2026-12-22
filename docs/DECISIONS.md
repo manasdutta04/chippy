@@ -2,6 +2,22 @@
 
 Newest first. Each entry says what was chosen and why.
 
+## 2026-12-22: M2
+
+- **Ignored apps are checked before the text is read**, so what is ignored never enters Chippy's memory.
+- **One ignored app is enough.** Chippy looks at the app that filled the clipboard and at the one in front. If they differ it may skip an ordinary copy, which is better than sending a password.
+- **Browsers are not ignored**, although password managers run in them. That would stop most copies. The limit is described in `PROTOCOL.md`.
+- **The built-in list is separate from the user's choices.** A password manager added in a later version is ignored for everyone, except where someone chose otherwise.
+- **The names in that list come from Homebrew's and Scoop's package lists.** 1Password's and RoboForm's Windows names come from other public listings. Dashlane, Keeper on Windows and Apple's two apps are unconfirmed, and marked in the code.
+- **The tray menu can ignore the app last copied from**, and undo it. That makes the rule usable before the settings window is connected in M4. The name of that app is kept in memory only and never logged.
+- **Pausing disconnects.** The other laptop then keeps clips as it does for a laptop that is off, so nothing new was needed in the protocol, and nothing can arrive by accident.
+- **Copies made while paused are never sent later.** Before the rules change, Chippy deals with every waiting copy under the old ones.
+- **Pause survives a restart.** Someone who paused Chippy would not expect a reboot to undo it.
+- **If the settings file is damaged, Chippy starts paused and says so.** It may have listed apps to ignore.
+- **The tray menu is not replaced while it is open.** On Windows, replacing it made the next click do nothing, so "Pause sync" could fail without a word. Chippy now waits until the menu has closed. macOS has not been checked for this.
+- **Mac clipboard tests use a private pasteboard**, so they can run on GitHub's Mac and never touch the clipboard of the person running them.
+- **No new dependencies.** `chippy-core` now uses `serde`, so that the rules can be saved, and the app uses `windows-sys` to ask Windows whether its menu is open.
+
 ## 2026-12-22: Shorter invitations and a demo laptop
 
 - **Invitations are 83 characters instead of about 270.** They listed every address of the laptop. Now they hold only its ID and the secret, and the address is looked up, which every reconnection needs anyway. So whoever sees one no longer learns the laptop's IP addresses.
@@ -61,7 +77,7 @@ The owner changed this from 6 digits, and the brief is updated to match. It rais
 | windows-sys, objc2 and its framework crates  | Direct clipboard access. The general clipboard crates cannot set or read the privacy markers Chippy needs |
 | libc                                         | A clock that counts through sleep on macOS                                                                |
 | rand, subtle                                 | Ticket secret, and comparing it in constant time                                                          |
-| serde, serde_json                            | The list of paired laptops, and tickets                                                                   |
+| serde, serde_json                            | Paired laptops, settings, and tickets                                                                     |
 | thiserror, tracing, tracing-subscriber       | Errors and the log                                                                                        |
 | proptest (tests only)                        | Random scenarios and hostile input                                                                        |
 

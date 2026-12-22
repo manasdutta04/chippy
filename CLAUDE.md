@@ -22,10 +22,10 @@ Pages in development: `/` is the panel, `/settings.html` is the settings window 
 
 ## Where things are
 
-The tray app syncs text (M1) and pairs with a code. Its only window is "Add a laptop", which uses `PairingCore` in `src/core/types.ts`. The panel and settings are finished but not connected: they run against a mock of the full `Core`.
+The tray app syncs text, pairs with a code, and can pause or ignore apps from its menu (M2). Its only window is "Add a laptop", which uses `PairingCore` in `src/core/types.ts`. The panel and settings are finished but not connected: they run against a mock of the full `Core`.
 
 ```
-crates/chippy-core/       which clip wins, history, echoes; no OS or network code
+crates/chippy-core/       which clip wins, history, echoes, ignored apps; no OS or network code
 crates/chippy-clipboard/  watches and writes the clipboard on macOS and Windows
 crates/chippy-net/        connections, wire format, pairing
 crates/chippy-sync/       joins clipboard and network
@@ -45,7 +45,9 @@ src/dev/       mock core, scenarios and gallery; never shipped
 - Tests must never touch the clipboard of the person running them. Use `station::leave_the_users_clipboard()` on Windows.
 - Time in the core is `clock::now()`, which counts through sleep. `Instant` does not on macOS.
 - Changing the wire format means changing `docs/PROTOCOL.md` too.
-- The log says what happened, never content, names, addresses or keys. Only Chippy's own crates are logged.
+- What stays private is decided by `Rules` in `chippy-core`, on the clipboard thread, before any text is read.
+- Do not wait for the main thread while holding a lock. Tauri makes menus on it, and menu clicks run there.
+- The log says what happened, never content, names, apps, addresses or keys. Only Chippy's own crates are logged.
 - The UI holds previews and IDs only. It asks for full text with `readClip` and drops it when the preview closes. Secrets have no preview at all.
 - Colours come from `src/styles/tokens.css`. A test fails if a component has a raw colour or a pair misses AA contrast.
 - Flavours only ever mark which laptop something belongs to, always next to its name.
