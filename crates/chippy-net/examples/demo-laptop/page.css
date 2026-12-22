@@ -1,0 +1,87 @@
+[hidden] {
+  display: none !important;
+}
+
+main {
+  display: grid;
+  gap: 24px;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+
+header {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+h3 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: inherit;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+section {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.way {
+  margin-top: 16px;
+}
+
+.code {
+  min-height: 35px;
+  margin-top: 8px;
+  font-size: var(--type-code);
+  font-weight: 600;
+  line-height: 35px;
+  letter-spacing: 0.08em;
+  user-select: text;
+}
+
+#new-code {
+  margin-top: 8px;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+textarea.field {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+#problem {
+  min-height: var(--leading-body);
+  margin-top: 8px;
+}
+
+#events {
+  margin-top: 8px;
+}
+
+#events li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}

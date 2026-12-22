@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Demo laptop</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/page.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <h1>Demo laptop</h1>
+          <p id="status" class="muted" role="status">Starting</p>
+        </div>
+        <button id="network" class="action">Go offline</button>
+      </header>
+
+      <section id="pairing" hidden>
+        <h2>Pair it with Chippy</h2>
+        <p class="muted">
+          In Chippy’s tray menu, choose “Add a laptop”. Then use any one of these.
+        </p>
+
+        <div class="way">
+          <h3>Type this code into Chippy</h3>
+          <p class="muted">Choose “Demo laptop” in Chippy’s window first.</p>
+          <p id="code" class="code"></p>
+          <p id="code-time" class="meta"></p>
+          <button id="new-code" class="action">Get a new code</button>
+        </div>
+
+        <form id="type-code" class="way">
+          <h3>Or type Chippy’s code here</h3>
+          <p id="nearby" class="muted"></p>
+          <div class="row">
+            <input
+              id="their-code"
+              class="field"
+              placeholder="Chippy’s code"
+              aria-label="Chippy’s code"
+              maxlength="9"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button class="action">Pair</button>
+          </div>
+        </form>
+
+        <form id="use-invitation" class="way">
+          <h3>Or use an invitation, as if on different networks</h3>
+          <div class="row">
+            <input
+              id="invitation"
+              class="field"
+              placeholder="Paste Chippy’s invitation"
+              aria-label="Chippy’s invitation"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button class="action">Pair</button>
+          </div>
+          <div class="row">
+            <input
+              id="my-invitation"
+              class="field"
+              placeholder="An invitation from this laptop"
+              aria-label="An invitation from this laptop"
+              readonly
+            />
+            <button id="make-invitation" type="button" class="action">Make invitation</button>
+          </div>
+        </form>
+        <p id="problem" role="alert"></p>
+      </section>
+
+      <section id="clipboard-section">
+        <h2><label for="clipboard">This laptop’s clipboard</label></h2>
+        <p class="muted">
+          While paired, whatever you copy in Windows appears here. It stays on this computer and
+          is not saved.
+        </p>
+        <textarea id="clipboard" class="field" rows="5" spellcheck="false"></textarea>
+        <div class="row">
+          <button id="copy" class="action">Copy on demo laptop</button>
+          <button id="forget" class="action action-quiet" hidden>Unpair</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>What happened</h2>
+        <ul id="events"></ul>
+      </section>
+    </main>
+  </body>
+</html>

@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what was chosen and why.
 
+## 2026-12-22: Shorter invitations and a demo laptop
+
+- **Invitations are 83 characters instead of about 270.** They listed every address of the laptop. Now they hold only its ID and the secret, and the address is looked up, which every reconnection needs anyway. So whoever sees one no longer learns the laptop's IP addresses.
+- **They cannot be 7 characters yet.** A short code only works if someone can count the wrong tries. On one network the other laptop does that. Between networks, a server has to match up the two laptops first. That could come with Chippy's own relay in M5.
+- **The secret is 128 bits**, down from 256. It lasts 10 minutes and can only be tried against the running laptop, so it cannot be guessed.
+- **`npm run demo` is a second laptop for people who have one.** It is an example in `chippy-net`, so it never ships. It uses the real network code, but its clipboard is a text box. The page is only served to this computer and refuses requests from other websites, because it shows what is copied.
+
 ## 2026-12-22: Code pairing before M2
 
 The owner asked for codes in the app now, ahead of their place in M4. Still M4: the first launch screen, permission guidance and settings.
@@ -37,7 +44,7 @@ The owner changed this from 6 digits, and the brief is updated to match. It rais
 - **No content hash**, although the brief lists one. Chippy compares the text itself, which is exact, and there is no hash to leak.
 - **Discovery restarts when the network changes.** The mDNS library stays on the network it started on.
 - **Router port mapping is off.** iroh asks the router to open a port by default. Hole punching and relays do the job without that.
-- **Tickets are never synced** and are kept out of clipboard histories. They hold a random 256-bit secret, work once and last 10 minutes.
+- **Tickets are never synced** and are kept out of clipboard histories. They hold a random 128-bit secret, work once and last 10 minutes.
 - **A fourth crate, `chippy-sync`.** It joins clipboard and network. Kept out of `src-tauri` so it can be tested without Tauri.
 - **A log file** in the app's log folder, replaced on each start, to help with testing on two laptops. It has event names and delays only.
 
@@ -54,7 +61,7 @@ The owner changed this from 6 digits, and the brief is updated to match. It rais
 | windows-sys, objc2 and its framework crates  | Direct clipboard access. The general clipboard crates cannot set or read the privacy markers Chippy needs |
 | libc                                         | A clock that counts through sleep on macOS                                                                |
 | rand, subtle                                 | Ticket secret, and comparing it in constant time                                                          |
-| serde, serde_json, postcard                  | The list of paired laptops, and tickets                                                                   |
+| serde, serde_json                            | The list of paired laptops, and tickets                                                                   |
 | thiserror, tracing, tracing-subscriber       | Errors and the log                                                                                        |
 | proptest (tests only)                        | Random scenarios and hostile input                                                                        |
 

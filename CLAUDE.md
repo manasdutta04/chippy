@@ -14,6 +14,7 @@ When two choices conflict, prefer in this order: privacy, reliability, speed, po
 | `npm run check:core`                    | Rust format, clippy and tests. Must pass before a commit |
 | `npm run tauri dev`                     | The tray app                                             |
 | `npm run tauri build -- --bundles nsis` | The Windows installer                                    |
+| `npm run demo`                          | A second laptop to pair with, at http://localhost:5188   |
 | `npm test`                              | UI tests only                                            |
 | `npm run format`                        | Format all files                                         |
 
